@@ -3,13 +3,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 3  # how many of the ten steps are built
+LATEST_STEP = 4  # how many of the ten steps are built
 
 
 class TimeLimits(BaseModel):
     first_sign: float = 20.0  # seconds until the first event of any kind
     gap: float = 15.0  # seconds between two events
-    total: float = 60.0  # seconds for everything
+    total: float = 60.0  # seconds for everything, retries included
+
+
+class RetryRules(BaseModel):
+    tries: int = 3
+    first_wait: float = 0.5
+    longest_wait: float = 8.0
+    spare_retries: float = 10.0
+    earned_per_success: float = 0.1
 
 
 class Settings(BaseSettings):
@@ -22,6 +30,7 @@ class Settings(BaseSettings):
     tenant_keys: dict[str, SecretStr] = Field(default_factory=dict)
     logs_content: bool = False
     time_limits: TimeLimits = TimeLimits()
+    retry: RetryRules = RetryRules()
     lab_step: int = Field(default=LATEST_STEP, ge=1, le=LATEST_STEP)
 
 

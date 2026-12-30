@@ -2,7 +2,7 @@
 
 A small gateway that sits between an app and its AI language models, built one safeguard at a time, for developers and teams who want to see each failure happen and be handled.
 
-> **Status: in progress.** This is step 3 of the gateway's ten. The rest follow, one commit each.
+> **Status: in progress.** This is step 4 of the gateway's ten. The rest follow, one commit each.
 
 ## Why this exists
 
@@ -36,6 +36,8 @@ Each safeguard is one step, and each step has a drill: a small program that make
 | 1. One door | A shop names another shop in its request | It gets the other shop's rules | It gets its own, because its key decides |
 | 2. Record | Someone asks what happened to a request | No trace of it | The model, the outcome and the cost, without the customer's words |
 | 3. Deadline | The model says nothing for 3 seconds | The customer waits 3 seconds | Given up after 0.3 seconds |
+| 4. Retries | One "slow down", then one "overloaded" | An error | An answer on the third try |
+| 4. Retries | The provider is down and three places retry | 27 requests for one question | 3 requests |
 
 The waits are shortened for the lab. The answers are scripted, so the numbers show how the gateway behaves, and say nothing about how good a real model is.
 
@@ -64,7 +66,7 @@ uv sync
 ```bash
 uv run python -m drills                          # every drill, in under a minute
 uv run python -m drills.step_01_one_door         # one drill
-GATEWAY_LAB_STEP=3 uv run python -m drills.serve   # the gateway on port 8000, built up to one step
+GATEWAY_LAB_STEP=4 uv run python -m drills.serve   # the gateway on port 8000, built up to one step
 ```
 
 With `drills.serve` running, ask it something from a second terminal:

@@ -34,6 +34,7 @@ class Trace:
     """What happened to one ask. Layers write here, the record layer reads it."""
 
     attempts: list[Attempt] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # never customer text
     on_attempt: Callable[[Attempt], None] | None = None
 
     def add(self, attempt: Attempt) -> None:

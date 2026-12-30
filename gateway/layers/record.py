@@ -48,6 +48,7 @@ class Record:
                 "seconds": round(time.monotonic() - started, 3),
                 "cost_usd": call.trace.cost / 1_000_000,
                 "attempts": len(call.trace.attempts),
+                "notes": call.trace.notes,
             }
             if self.logs_content:  # off unless someone turns it on
                 row["message"] = redact(call.message)

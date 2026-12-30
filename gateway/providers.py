@@ -29,7 +29,7 @@ def user_text(call: Call) -> str:
 
 class ClaudeProvider:
     def __init__(self, key: str, url: str):
-        # The SDK retries twice by default, where nobody sees it. One request here is one request.
+        # The SDK retries twice by default. Only the gateway may retry, so it is off here.
         self.client = anthropic.AsyncAnthropic(api_key=key, base_url=url, max_retries=0)
 
     async def close(self) -> None:
@@ -91,20 +91,30 @@ def from_claude(error: anthropic.APIStatusError) -> GatewayError:
         status = {"overloaded_error": 529, "rate_limit_error": 429, "invalid_request_error": 400}.get(
             kind or "", 500
         )
-    return from_status(status)
+    return from_status(status, error.response.headers.get("retry-after"))
 
 
-def from_status(status: int) -> GatewayError:
+def from_status(status: int, retry_after: str | None) -> GatewayError:
+    wait = seconds(retry_after)
     match status:
         case 429:
-            return RateLimited("rate limited")
+            return RateLimited("rate limited", wait)
         case 401 | 402 | 403:
             return AccountProblem(f"status {status}")
         case 404:
             return ModelGone("no such model")
         case 503 | 529:
-            return Overloaded("overloaded")
+            return Overloaded("overloaded", wait)
         case _ if status >= 500 or status in (408, 409):
-            return Broken(f"status {status}")
+            return Broken(f"status {status}", wait)
         case _:
             return BadRequest(f"status {status}")
+
+
+def seconds(header: str | None) -> float | None:
+    """How long the provider asks us to wait. A header that makes no sense counts as none."""
+    try:
+        wait = float(header) if header else math.nan
+    except ValueError:
+        return None
+    return wait if math.isfinite(wait) and wait >= 0 else None

@@ -17,7 +17,7 @@ from structlog.testing import capture_logs
 from drills.report import Report
 from gateway.app import create_app, real_providers
 from gateway.errors import GatewayError
-from gateway.settings import Settings, TimeLimits
+from gateway.settings import RetryRules, Settings, TimeLimits
 from gateway.stack import Gateway
 from gateway.types import Answer, Trace
 from parcel_desk.shops import ORDER, SHOPS
@@ -39,6 +39,7 @@ def lab_settings(url: str, step: int | None, **changes: Any) -> Settings:
         "claude_url": url,
         "tenant_keys": {name: SecretStr(f"{name}-FAKEFAKEFAKE") for name in SHOPS},
         "time_limits": TimeLimits(first_sign=2, gap=2, total=10),
+        "retry": RetryRules(first_wait=0.05, longest_wait=0.5),
     }
     if step is not None:
         values["lab_step"] = step
