@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "llm_gateway_failure_lab",
+  "project_id": "31001f70-fcd7-4ed2-b28e-ca0b94fc3300"
+}
