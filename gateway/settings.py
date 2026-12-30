@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 7  # how many of the ten steps are built
+LATEST_STEP = 8  # how many of the ten steps are built
 
 
 class TimeLimits(BaseModel):
@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     asks_at_once_per_tenant: int = 4
     ledger_path: str = "ledger.sqlite3"
     logs_content: bool = False
+    cache_seconds: float = 3600.0
     time_limits: TimeLimits = TimeLimits()
     retry: RetryRules = RetryRules()
     breaker: BreakerRules = BreakerRules()

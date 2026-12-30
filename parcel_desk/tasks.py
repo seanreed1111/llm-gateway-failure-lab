@@ -49,6 +49,7 @@ class PolicyQuestion:
     facts: type[BaseModel] = NoFacts
     output: type[BaseModel] = PolicyReply
     max_output = 2_000
+    may_be_cached = True
 
     def instructions(self, tenant: str) -> str:
         return f"{shop_rules(tenant)}\nTask: policy_question. Answer from one rule and name it."
@@ -66,6 +67,7 @@ class RefundRequest:
     facts: type[BaseModel] = OrderFacts
     output: type[BaseModel] = RefundDraft
     max_output = 2_000
+    may_be_cached = False  # every order is different, and the answer is about a person
 
     def instructions(self, tenant: str) -> str:
         return (

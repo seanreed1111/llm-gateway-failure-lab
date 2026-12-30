@@ -34,6 +34,7 @@ class AskReply(BaseModel):
     output: dict[str, Any] | None = None
     text: str | None = None
     model: str | None = None
+    from_cache: bool = False
     reason: str | None = None
 
 
@@ -96,6 +97,7 @@ def create_app(settings: Settings, tasks: Mapping[str, Task]) -> FastAPI:
             output=answer.output.model_dump() if answer.output else None,
             text=None if answer.output else answer.text,
             model=answer.model,
+            from_cache=answer.from_cache,
         )
 
     return app

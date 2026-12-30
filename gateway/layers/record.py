@@ -45,6 +45,7 @@ class Record:
                 "task": call.task.name,
                 "prompt_version": call.task.prompt_version,
                 "outcome": outcome,
+                "from_cache": bool(answer and answer.from_cache),
                 "seconds": round(time.monotonic() - started, 3),
                 "cost_usd": call.trace.cost / 1_000_000,
                 "attempts": len(call.trace.attempts),

@@ -7,6 +7,7 @@ from typing import Any
 
 from gateway.attempt import OneAttempt
 from gateway.layers.budget import Budget, FairShare, SqliteLedger
+from gateway.layers.cache import Cache
 from gateway.layers.checks import Check
 from gateway.layers.fallback import Breaker, Fallback
 from gateway.layers.record import Record
@@ -29,6 +30,7 @@ def build_layers(settings: Settings, step: int) -> list[Layer]:
     everything: list[tuple[int, Layer]] = [
         (2, Record(logs_content=settings.logs_content)),
         (3, Deadline(settings.time_limits.total)),
+        (8, Cache(settings.cache_seconds, [STRONG])),
         (6, FairShare(settings.asks_at_once_per_tenant)),
         (7, Check()),
         (5, Fallback(BACKUP_FOR)),

@@ -38,6 +38,6 @@ async def test_a_cost_is_logged_even_when_the_customer_hangs_up(lab: Lab):
         ask = asyncio.create_task(lab.gateway(LATEST_STEP).ask(*POLICY))
         await asyncio.sleep(0.03)
         ask.cancel()
-        await asyncio.sleep(0.4)
+        await asyncio.sleep(0.4)  # the question is still answered for the others
     attempts = [row for row in rows if row["event"] == "attempt"]
     assert len(attempts) == 1 and attempts[0]["cost_usd"] > 0

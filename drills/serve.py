@@ -1,6 +1,6 @@
 """Run the gateway and the stand-in together, to try them by hand.
 
-GATEWAY_LAB_STEP=7 uv run python -m drills.serve
+GATEWAY_LAB_STEP=8 uv run python -m drills.serve
 """
 
 import asyncio

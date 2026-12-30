@@ -72,7 +72,9 @@ class Call:
 class Answer:
     text: str
     model: str
+    target: Target  # the model we asked. `model` is the name it gave, which can be longer
     output: BaseModel | None = None
+    from_cache: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,7 @@ class Task(Protocol):
     facts: type[BaseModel]
     output: type[BaseModel]
     max_output: int
+    may_be_cached: bool
 
     def instructions(self, tenant: str) -> str: ...
     def problems(self, call: Call, output: BaseModel) -> list[str]: ...

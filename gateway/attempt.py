@@ -68,7 +68,7 @@ class OneAttempt:
                         parts.append(text)
                     case Done():
                         done = event
-            answer = Answer("".join(parts), must_be_finished(done).model)
+            answer = Answer("".join(parts), must_be_finished(done).model, call.target)
             result = "ok"
             return answer
         except GatewayError as error:
