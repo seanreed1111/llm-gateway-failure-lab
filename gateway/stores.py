@@ -26,12 +26,9 @@ def stores_for(settings: Settings) -> Stores:
     at_once, hold_seconds = settings.asks_at_once_per_tenant, settings.hold_seconds
     if settings.postgres_url:
         postgres = Postgres(settings.postgres_url.get_secret_value())
-        stores = Stores(
-            PostgresLedger(postgres, hold_seconds),
-            PostgresPlaces(postgres, at_once, hold_seconds),
-            MemoryAnswers(),
-            [postgres.close],
-        )
+        ledger = PostgresLedger(postgres, hold_seconds)
+        places = PostgresPlaces(postgres, at_once, hold_seconds)
+        stores = Stores(ledger, places, MemoryAnswers(), [ledger.close, places.close, postgres.close])
     else:
         stores = Stores(
             SqliteLedger(settings.ledger_path, hold_seconds), MemoryPlaces(at_once), MemoryAnswers()

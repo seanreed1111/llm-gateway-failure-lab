@@ -43,11 +43,13 @@ class Running:
 
 
 @pytest.fixture(scope="session")
-def running_containers() -> Iterator[Running]:
+def running_containers(request: pytest.FixtureRequest) -> Iterator[Running]:
     ours = Containers("gateway-lab-tests")
     asyncio.run(ours.down())
     try:
         asyncio.run(ours.up())
         yield Running(ours)
+        if request.session.testsfailed:
+            print(asyncio.run(ours.what_happened()))
     finally:
         asyncio.run(ours.down())

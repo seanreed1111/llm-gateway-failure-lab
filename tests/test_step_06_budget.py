@@ -82,10 +82,10 @@ async def test_a_cost_the_ledger_missed_is_told_again_even_after_the_hold_ran_ou
     assert call.trace.notes == ["the ledger failed to settle"]
     now[0] += 61
     await asyncio.sleep(0.05)
-    assert await ledger.spent_today(BIKES) == 0 and budget.unsettled
+    assert await ledger.spent_today(BIKES) == 0 and budget.unsettled.waiting
     ledger.is_down = False
     async with asyncio.timeout(2):
-        while budget.unsettled:
+        while budget.unsettled.waiting:
             await asyncio.sleep(0.01)
     assert await ledger.spent_today(BIKES) == 100
 

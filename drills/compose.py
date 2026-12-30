@@ -56,6 +56,11 @@ class Containers:
         """Where to reach a service from this machine, such as 127.0.0.1:49153."""
         return (await self.compose("port", service, str(port))).strip()
 
+    async def what_happened(self) -> str:
+        """For someone who has to find out why something went wrong, when the containers are gone."""
+        looks = (("version",), ("ps", "--all"), ("logs", "--no-color", "--tail", "40"))
+        return "\n".join([await self.compose(*look) for look in looks])
+
     async def down(self) -> None:
         await self.compose("down", "--volumes", "--timeout", "1")
 
@@ -66,5 +71,8 @@ async def containers(name: str) -> AsyncIterator[Containers]:
     await ours.down()  # whatever an interrupted run left behind
     try:
         yield ours
+    except Exception:
+        print(await ours.what_happened())
+        raise
     finally:
         await ours.down()

@@ -4,7 +4,6 @@ What is stored here is right for one copy of the gateway. gateway/shared/ is for
 """
 
 import asyncio
-import contextlib
 import sqlite3
 import time
 from collections import defaultdict
@@ -15,6 +14,7 @@ from typing import Protocol
 from gateway.attempt import most_it_could_cost
 from gateway.errors import BudgetSpent, LedgerDown, TooBusy
 from gateway.types import Answer, Call, Next
+from gateway.until_heard import UntilHeard
 
 
 class Ledger(Protocol):
@@ -34,7 +34,9 @@ class Places(Protocol):
         """Wait for one of the tenant's places and return its number, or raise TimeoutError."""
         ...
 
-    async def give_back(self, tenant: str, place: int) -> None: ...
+    async def give_back(self, tenant: str, place: int) -> None:
+        """Never fails, because by now there may be an answer to deliver."""
+        ...
 
 
 class SqliteLedger:
@@ -94,9 +96,8 @@ class Budget:
 
     def __init__(self, ledger: Ledger, daily_usd: Mapping[str, float], try_again_after: float = 1.0):
         self.ledger = ledger
-        self.try_again_after = try_again_after  # seconds
-        self.unsettled: dict[int, int] = {}  # what each hold really cost, when the ledger couldn't be told
-        self.settling: asyncio.Task[None] | None = None
+        # What each hold really cost, when the ledger couldn't be told.
+        self.unsettled = UntilHeard[tuple[int, int]](lambda news: ledger.settle(*news), try_again_after)
         self.limits = {tenant: int(usd * 1_000_000) for tenant, usd in daily_usd.items()}
 
     async def __call__(self, call: Call, next: Next) -> Answer:
@@ -116,30 +117,13 @@ class Budget:
             await self.ledger.settle(hold, cost)
         except BaseException as error:
             # The money stays held for now, but a hold runs out. So keep telling the ledger until it hears us.
-            self.unsettled[hold] = cost
-            if self.settling is None or self.settling.done():
-                self.settling = asyncio.create_task(self._settle_late())
+            self.unsettled.add((hold, cost))
             if not isinstance(error, Exception):
                 raise
             call.trace.notes.append("the ledger failed to settle")  # and keep the answer
 
-    async def _settle_late(self) -> None:
-        while self.unsettled:
-            await asyncio.sleep(self.try_again_after)
-            with contextlib.suppress(Exception):
-                await self._settle_all()
-
-    async def _settle_all(self) -> None:
-        for hold, cost in list(self.unsettled.items()):
-            await self.ledger.settle(hold, cost)
-            self.unsettled.pop(hold, None)
-
     async def close(self) -> None:
-        """Before the ledger closes: one last try."""
-        if self.settling:
-            self.settling.cancel()
-        with contextlib.suppress(Exception):
-            await self._settle_all()
+        await self.unsettled.close()
 
     async def _hold(self, call: Call, amount: int) -> int:
         limit = self.limits.get(call.tenant, 0)
@@ -187,7 +171,4 @@ class FairShare:
         try:
             return await next(call)
         finally:
-            try:
-                await self.places.give_back(call.tenant, place)
-            except LedgerDown:  # keep the answer: a shared place runs out by itself
-                call.trace.notes.append("a place in line wasn't given back")
+            await self.places.give_back(call.tenant, place)

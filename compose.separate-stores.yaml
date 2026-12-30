@@ -1,11 +1,9 @@
 # The mistake that the shared stores fix: two copies, and each one keeps its own budget, places in line and cache.
-#
-# Name this file right after compose.yaml, because Compose 5.8.1 doesn't apply !reset past a file in between:
 #   docker compose -f compose.yaml -f compose.separate-stores.yaml up --build --wait
 x-alone: &alone
   environment:
-    GATEWAY_POSTGRES_URL: !reset null
-    GATEWAY_VALKEY_URL: !reset null
+    GATEWAY_POSTGRES_URL: "" # empty counts as not set
+    GATEWAY_VALKEY_URL: ""
 
 services:
   gateway-a: *alone

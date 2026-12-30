@@ -25,7 +25,7 @@ This project shows, with code that anyone can run for free, how one well-placed 
 | PostgreSQL, asyncpg | 18.7, 0.32.0 | The budget ledger and the waiting lines, for several copies |
 | Valkey, valkey-py | 9.2.2, 6.2.0 | The cached answers, for several copies |
 | HAProxy | 3.4.11 | Shares the requests between the copies, and notices when one is gone |
-| Docker Compose | 2.24.4 or newer | Starts the two copies and everything they need |
+| Docker Compose | 5.8.1 tried | Starts the two copies and everything they need |
 | uv | 0.11.32 | Installs the exact packages in the lockfile |
 | pytest, Pyright, Ruff | 9.2.0, 1.1.414, 0.17.8 | Tests, type checks, lint and format |
 | gitleaks, zizmor | 8.30.1, 1.33.1 | Keep secrets out of the repo, and check the CI workflows |
@@ -151,10 +151,11 @@ Each phase is one pull request. The same list, with details, is in beads: run `b
 ## Known limits
 
 - By default the ledger is SQLite, and the waiting lines and the cache are kept in memory. That is right for one copy of the gateway. Several copies need `GATEWAY_POSTGRES_URL` and `GATEWAY_VALKEY_URL`.
+- When a copy dies, the money and the places in line that it held stay taken until its holds run out. That is `GATEWAY_HOLD_SECONDS`: 600 unless you set it, and 90 in `compose.yaml`. With Postgres, it must be at least 5 seconds longer than a request may take, or the gateway won't start.
 - The breaker and the spare retries stay in each copy's memory. Two copies each find out for themselves that a provider is down, and each has its own spare retries.
 - Two copies that get the same new question at the same moment each ask it once.
 - When a copy dies in the middle of a request, the provider may still charge for it, and the ledger never hears of it. The customer gets an error, and the request isn't sent again, because it could be paid for twice.
-- A cost that Postgres couldn't be told is kept in memory and told again every second. If that copy dies first, the cost is missing from the day's total.
+- When Postgres can't be told what a request cost, the gateway keeps the cost in memory and tells it again every second. If that copy stops before Postgres is back, the cost is missing from the day's total.
 - Among several copies, a shop's waiting requests are served in order within each copy, but not across copies.
 - The cache in memory never shrinks. The one in Valkey is limited to 64 MB.
 - The guard finds links that start with `http:`, `https:` or `//`. A site written as plain words, such as `shop.example/pay`, gets through to the person who reads the draft.

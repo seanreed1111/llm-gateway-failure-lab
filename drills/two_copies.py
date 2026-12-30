@@ -49,6 +49,12 @@ class TwoCopies:
         """The provider's side of the story: what was asked, and what it charges for."""
         return (await self.client.get(f"http://{self.standin}/seen")).json()
 
+    async def until_busy(self, asks: int = 1) -> None:
+        """Wait until the provider is working on this many asks."""
+        async with asyncio.timeout(20):
+            while (await self.provider())["busy"] < asks:
+                await asyncio.sleep(0.05)
+
     async def new_day(self, **weather: Any) -> None:
         """Empty the stand-in's lists and set how it behaves from now on."""
         await self.client.post(f"http://{self.standin}/forget")
@@ -124,8 +130,7 @@ async def a_copy_dies(ours: Containers, system: TwoCopies) -> Crash:
     """Kill the copy that is waiting for an answer, and see when the money it held can be spent again."""
     await system.new_day(works_for=11)
     asked = asyncio.create_task(system.ask(PAPER, CHIPPED, BIG_ORDER, at=system.copies["gateway-a"]))
-    while (await system.provider())["busy"] == 0:
-        await asyncio.sleep(0.05)
+    await system.until_busy()
     held_since = time.monotonic()  # a moment after the hold was made
     await ours.kill("gateway-a")
     [lost] = await asyncio.gather(asked, return_exceptions=True)
@@ -147,6 +152,7 @@ async def drill(ours: Containers, report: Report) -> None:
         spent_apart, answered_apart, _ = await a_flood_of_spending(system)
         crowd_apart = await a_crowded_line(system)
         requests_apart = await the_same_question_twice(system)
+    await ours.down()  # the shared stores start empty, whatever the first half did
     await stay_clear_of_midnight()
     await ours.up(files=SHARED)
     async with seen_from_outside(ours) as system:
@@ -199,6 +205,8 @@ async def main() -> int:
     report = Report()
     async with containers("gateway-lab-drill") as ours:
         await drill(ours, report)
+        if report.wrong:
+            print(await ours.what_happened())
     return report.exit_code()
 
 

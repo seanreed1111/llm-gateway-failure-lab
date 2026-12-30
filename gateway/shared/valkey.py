@@ -8,7 +8,7 @@ from valkey.backoff import NoBackoff
 
 
 class ValkeyAnswers:
-    """Valkey drops an answer when its time is up, and the oldest ones when it is full."""
+    """Valkey drops an answer when its time is up. What it does when it's full is set in compose.yaml."""
 
     def __init__(self, url: str, patience: float = 0.5):
         # Short waits and no second try: asking a model again beats waiting for a cache.

@@ -13,6 +13,7 @@ from gateway.layers.cache import AnswerStore, MemoryAnswers
 from gateway.settings import TimeLimits
 from gateway.shared.postgres import Postgres, PostgresLedger, PostgresPlaces
 from gateway.shared.valkey import ValkeyAnswers
+from gateway.stores import stores_for
 from gateway.types import Answer
 from tests.conftest import Running
 
@@ -182,6 +183,13 @@ async def test_no_valkey_means_paying_again_and_nothing_worse(lab: Lab):
         result, trace = await attempt(gateway, *POLICY)
         assert isinstance(result, Answer) and not result.from_cache
         assert trace.notes == ["the cache couldn't be read", "the answer couldn't be kept"]
+
+
+def test_an_empty_address_counts_as_none(lab: Lab):
+    """Compose files that are put on top of each other can empty a setting more surely than remove it."""
+    stores = stores_for(lab.settings(10, postgres_url="", valkey_url=""))
+    assert isinstance(stores.ledger, SqliteLedger)
+    assert isinstance(stores.places, MemoryPlaces) and isinstance(stores.answers, MemoryAnswers)
 
 
 def test_a_shared_hold_has_to_outlive_its_ask(lab: Lab):

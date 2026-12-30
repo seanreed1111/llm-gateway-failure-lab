@@ -1,14 +1,16 @@
 """Two real copies, a real Postgres and a real Valkey, with some of them stopped, frozen or killed."""
 
 import asyncio
+import contextlib
 import uuid
+from collections import Counter
 
 import asyncpg
 import pytest
 
 from drills.lab import CHIPPED, FERN, PAPER
-from drills.two_copies import BIG_ORDER, TwoCopies, status
-from gateway.shared.postgres import Postgres, PostgresLedger, PostgresPlaces
+from drills.two_copies import BIG_ORDER, TwoCopies, bill, status
+from gateway.shared.postgres import Postgres, PostgresLedger, PostgresPlaces, new_number
 from tests.conftest import Running
 
 pytestmark = pytest.mark.two_copies
@@ -42,21 +44,60 @@ async def test_two_copies_never_hold_more_than_there_is(running_containers: Runn
     await asyncio.gather(*(copy.close() for copy in copies))
 
 
+async def test_many_copies_never_lend_more_places_than_there_are(running_containers: Running):
+    url = await running_containers.postgres_url()
+    copies = [Postgres(url) for _ in range(5)]
+    for _ in range(10):
+        shop = f"shop-{uuid.uuid4().hex}"
+        lines = [
+            PostgresPlaces(copies[n % 5], 4, hold_seconds=60) for n in range(20)
+        ]  # each its own first in line
+        taken = await asyncio.gather(*(line.take(shop, 0.1) for line in lines), return_exceptions=True)
+        assert sum(not isinstance(place, BaseException) for place in taken) == 4
+    await asyncio.gather(*(copy.close() for copy in copies))
+
+
+async def test_asks_that_are_called_off_leave_nothing_behind(running_containers: Running):
+    postgres, shop = Postgres(await running_containers.postgres_url()), f"shop-{uuid.uuid4().hex}"
+    ledger, places = PostgresLedger(postgres, 60), PostgresPlaces(postgres, 1_000, 60)
+    for wait in range(40):
+        tasks = [asyncio.create_task(ledger.reserve(shop, 1, 10_000)) for _ in range(5)]
+        tasks += [asyncio.create_task(places.take(shop, 5)) for _ in range(5)]
+        await asyncio.sleep(wait / 4_000)
+        for task in tasks:
+            task.cancel()
+        for task in tasks[:5]:  # some were quicker than us, and those are the asks' own to give back
+            with contextlib.suppress(asyncio.CancelledError):
+                await ledger.settle(await task or 0, 0)
+        for task in tasks[5:]:
+            with contextlib.suppress(asyncio.CancelledError):
+                await places.give_back(shop, await task or 0)
+    assert ledger.unsure.waiting  # or this test shows nothing
+    await ledger.close()
+    await places.close()
+    assert await postgres.value("SELECT count(*) FROM hold WHERE tenant = $1", shop) == 0
+    assert await postgres.value("SELECT count(*) FROM place WHERE tenant = $1", shop) == 0
+    await postgres.close()
+
+
 async def test_the_statement_that_is_enough_for_sqlite_overspends_in_postgres(running_containers: Running):
     """Why gateway/shared/postgres.py takes a lock first."""
     url, shop = await running_containers.postgres_url(), f"shop-{uuid.uuid4().hex}"
     await (tables := Postgres(url)).value("SELECT 1")
     await tables.close()
     statement = """
-        INSERT INTO hold (tenant, day, amount, expires)
-        SELECT $1::text, utc_day(), 600, now() + interval '60 seconds'
+        INSERT INTO hold (id, tenant, day, amount, expires)
+        SELECT $2::bigint, $1::text, utc_day(), 600, now() + interval '60 seconds'
         WHERE 600 + (SELECT COALESCE(SUM(amount), 0) FROM hold WHERE tenant = $1::text) <= 1000
         RETURNING id
     """
     one, two = await asyncpg.connect(url), await asyncpg.connect(url)
     try:
         async with one.transaction(), two.transaction():
-            holds = [await one.fetchval(statement, shop), await two.fetchval(statement, shop)]
+            holds = [
+                await one.fetchval(statement, shop, new_number()),
+                await two.fetchval(statement, shop, new_number()),
+            ]
         assert None not in holds
         assert await one.fetchval("SELECT sum(amount) FROM hold WHERE tenant = $1", shop) == 1200
     finally:
@@ -98,28 +139,60 @@ async def test_a_frozen_postgres_cannot_freeze_the_gateway(running_containers: R
         await running_containers.ours.compose("pause", "postgres")
         try:
             async with asyncio.timeout(11):  # less than the 12 seconds that an ask may take
-                assert (await system.ask(FERN, new_question())).status_code == 503
+                replies = await asyncio.gather(*(system.ask(FERN, new_question()) for _ in range(20)))
+            assert {(r.status_code, r.json()["reason"]) for r in replies} == {
+                (503, "the budget can't be read")
+            }
         finally:
             await running_containers.ours.compose("unpause", "postgres")
         await until_answered(system)
 
 
-async def test_what_was_spent_while_postgres_was_down_is_counted_later(running_containers: Running):
+async def test_an_outage_in_the_middle_of_asks_loses_no_money_and_no_places(running_containers: Running):
     async with running_containers.system() as system:
         ours = running_containers.ours
         before = await running_containers.spent_today(PAPER)
         await system.new_day(works_for=6)
-        ask = asyncio.create_task(system.ask(PAPER, CHIPPED, BIG_ORDER))
-        while (await system.provider())["busy"] == 0:
-            await asyncio.sleep(0.05)
+        asks = [
+            asyncio.create_task(system.ask(FERN, new_question())) for _ in range(4)
+        ]  # all of Fern's places
+        asks.append(asyncio.create_task(system.ask(PAPER, CHIPPED, BIG_ORDER)))
+        await system.until_busy(5)
         await ours.compose("stop", "--timeout", "1", "postgres")
         try:
-            assert status(await ask) == "answered"
+            assert [status(reply) for reply in await asyncio.gather(*asks)] == ["answered"] * 5
         finally:
             await system.new_day()
             await ours.back_up("postgres")
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(8):  # a hold lasts 30 seconds, so nobody had to wait for one to run out
+            await until_answered(system)
             while await running_containers.spent_today(PAPER) == before:
+                await asyncio.sleep(0.2)
+
+
+async def test_a_crash_of_postgres_in_a_flood_keeps_the_books_right(running_containers: Running):
+    async with running_containers.system() as system:
+        before = await running_containers.spent_today(FERN)
+        await system.new_day(works_for=0.1)
+        codes: Counter[int] = Counter()
+        is_over = asyncio.Event()
+
+        async def customer() -> None:
+            while not is_over.is_set():
+                codes[(await system.ask(FERN, new_question())).status_code] += 1
+
+        customers = [asyncio.create_task(customer()) for _ in range(12)]
+        await asyncio.sleep(1)
+        await running_containers.ours.kill("postgres")
+        await asyncio.sleep(1)
+        await running_containers.ours.back_up("postgres")
+        await asyncio.sleep(2)
+        is_over.set()
+        await asyncio.gather(*customers)
+        assert codes[200] and codes[503] and set(codes) <= {200, 429, 503}
+        charged = round(bill((await system.provider())["charged"]) * 1e6)
+        async with asyncio.timeout(10):
+            while await running_containers.spent_today(FERN) - before != charged:
                 await asyncio.sleep(0.2)
 
 
@@ -142,8 +215,7 @@ async def test_an_ask_that_a_dead_copy_had_is_not_sent_again(running_containers:
     async with running_containers.system() as system:
         await system.new_day(works_for=8)
         asks = [asyncio.create_task(system.ask(FERN, new_question())) for _ in range(2)]  # one for each copy
-        while (await system.provider())["busy"] < 2:
-            await asyncio.sleep(0.05)
+        await system.until_busy(2)
         await running_containers.ours.kill("gateway-b")
         try:
             replies = await asyncio.gather(*asks)

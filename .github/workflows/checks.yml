@@ -70,6 +70,8 @@ jobs:
         run: pipx install uv==0.11.32
       - name: Install the locked packages
         run: uv sync --locked
+      - name: Which Docker Compose this is
+        run: docker compose version
       - name: The drill, first with separate stores and then with shared ones
         run: uv run --locked python -m drills.two_copies
       - name: The tests that need containers
