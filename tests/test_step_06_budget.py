@@ -10,6 +10,7 @@ from gateway.attempt import most_it_could_cost
 from gateway.layers.budget import Budget, SqliteLedger
 from gateway.settings import STRONG, price
 from gateway.types import Answer, Attempt, Call, Trace
+from gateway.until_heard import UntilHeard
 from parcel_desk.shops import ORDER
 from parcel_desk.tasks import TASKS
 from standin.server import Weather
@@ -114,3 +115,21 @@ async def test_an_ask_that_is_called_off_still_pays_for_what_it_used():
     ask.cancel()
     await asyncio.wait([ask])
     assert await ledger.spent_today(BIKES) == 100
+
+
+async def test_news_that_never_gets_through_does_not_stop_the_rest():
+    heard = []
+
+    async def tell(news: str) -> None:
+        if news == "bad":
+            raise OSError
+        heard.append(news)
+
+    until_heard = UntilHeard[str](tell, try_again_after=0.01)
+    for news in ("bad", "good"):
+        until_heard.add(news)
+    await asyncio.sleep(0.05)
+    assert heard == ["good"] and [news for _, news in until_heard.waiting] == ["bad"]
+    until_heard.add("young")
+    await until_heard.close()
+    assert heard == ["good", "young"]

@@ -1,10 +1,13 @@
 """Budgets and places in line that several copies of the gateway share."""
 
 import asyncio
+import contextlib
 import random
 import secrets
 import time
 from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import asyncpg
@@ -18,6 +21,9 @@ from gateway.until_heard import UntilHeard
 # The clock is the database's, so copies on machines with different clocks agree. It's clock_timestamp() and
 # not now(), because now() stays at the moment before the wait for the lock.
 TABLES = """
+-- CREATE IF NOT EXISTS can still fail when two copies start together, so they take turns.
+SELECT pg_advisory_xact_lock(hashtextextended('tables', 0));
+
 CREATE TABLE IF NOT EXISTS spent (tenant text, day date, cost bigint NOT NULL, PRIMARY KEY (tenant, day));
 CREATE TABLE IF NOT EXISTS hold (
     id bigint PRIMARY KEY,
@@ -66,6 +72,8 @@ BEGIN
 END $$;
 """
 
+CONNECTIONS = 10  # for each copy of the gateway
+
 # One statement, so nobody can look between the two halves and see neither the hold nor the cost.
 SETTLE = """
 WITH done AS (DELETE FROM hold WHERE id = $1 RETURNING tenant, day)
@@ -101,18 +109,28 @@ class Postgres:
         try:
             async with asyncio.timeout(self.patience):
                 pool = self.pool or await self._open()
-                async with pool.acquire(timeout=self.patience) as connection:
+                async with self._connection(pool) as connection:
                     was_sent = True
-                    try:
-                        return await connection.fetchval(statement, *args)
-                    except asyncio.CancelledError:
-                        connection.terminate()  # or the pool would wait for the statement to end
-                        raise
+                    return await connection.fetchval(statement, *args)
         except Exception as error:  # asyncpg has errors of many families for a connection that breaks
-            if isinstance(error, (OSError, TimeoutError)):  # can't be reached, or doesn't answer
-                # Asks wait in line for this. If each one took the whole patience, the last would wait minutes.
+            is_our_own_crowd = not was_sent and self._is_full()
+            if isinstance(error, (OSError, TimeoutError)) and not is_our_own_crowd:
+                # It can't be reached, or doesn't answer.
+                # Asks wait in line for this. If each took the whole patience, the last would wait minutes.
                 self.rests_until = time.monotonic() + self.rest_seconds
             raise (MaybeDone if was_sent else LedgerDown)(type(error).__name__) from error
+
+    @asynccontextmanager
+    async def _connection(self, pool: asyncpg.Pool) -> AsyncIterator[Any]:
+        async with pool.acquire(timeout=self.patience) as connection:
+            try:
+                yield connection
+            except asyncio.CancelledError:
+                connection.terminate()  # or the pool would wait for a statement that may never end
+                raise
+
+    def _is_full(self) -> bool:
+        return self.pool is not None and self.pool.get_size() - self.pool.get_idle_size() >= CONNECTIONS
 
     def _stop_if_resting(self) -> None:
         if time.monotonic() < self.rests_until:
@@ -125,7 +143,7 @@ class Postgres:
                 pool = asyncpg.create_pool(
                     self.url,
                     min_size=0,
-                    max_size=10,
+                    max_size=CONNECTIONS,
                     timeout=self.patience,
                     server_settings={
                         "application_name": "llm-gateway",
@@ -137,11 +155,8 @@ class Postgres:
                 )
                 await pool
                 try:
-                    async with pool.acquire() as connection, connection.transaction():
-                        # CREATE IF NOT EXISTS can still fail when two copies start together, so take turns.
-                        await connection.execute(
-                            "SELECT pg_advisory_xact_lock(hashtextextended('tables', 0))"
-                        )
+                    async with self._connection(pool) as connection:
+                        # Sent together, so it's one transaction, and the lock lasts until its end.
                         await connection.execute(TABLES)
                 except BaseException:
                     pool.terminate()
@@ -151,7 +166,11 @@ class Postgres:
 
     async def close(self) -> None:
         if self.pool:
-            await self.pool.close()
+            with contextlib.suppress(
+                Exception
+            ):  # when it takes too long, the pool hangs up without a goodbye
+                async with asyncio.timeout(self.patience):
+                    await self.pool.close()
             self.pool = None
 
 
@@ -159,7 +178,9 @@ class PostgresLedger:
     def __init__(self, postgres: Postgres, hold_seconds: float):
         self.postgres = postgres
         self.hold_seconds = hold_seconds
-        self.unsure = UntilHeard[int](self._let_go)  # holds that may exist, and that nobody will use
+        # Holds that may exist, and that nobody will use. The statement that makes one can still be
+        # running, so the first wait lasts until Postgres must have ended it.
+        self.unsure = UntilHeard[int](self._let_go, first_wait=postgres.patience)
 
     async def reserve(self, tenant: str, amount: int, limit: int) -> int | None:
         hold = new_number()
@@ -196,7 +217,9 @@ class PostgresPlaces:
         self.at_once = at_once
         self.hold_seconds = hold_seconds
         self.first_in_line: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-        self.left = UntilHeard[int](self._free)  # places that nobody uses any more
+        self.left = UntilHeard[int](
+            self._free, first_wait=postgres.patience
+        )  # places that nobody uses any more
 
     async def take(self, tenant: str, seconds: float) -> int:
         until = time.monotonic() + seconds

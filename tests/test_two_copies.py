@@ -10,6 +10,7 @@ import pytest
 
 from drills.lab import CHIPPED, FERN, PAPER
 from drills.two_copies import BIG_ORDER, TwoCopies, bill, status
+from gateway.errors import LedgerDown
 from gateway.shared.postgres import Postgres, PostgresLedger, PostgresPlaces, new_number
 from tests.conftest import Running
 
@@ -73,11 +74,69 @@ async def test_asks_that_are_called_off_leave_nothing_behind(running_containers:
             with contextlib.suppress(asyncio.CancelledError):
                 await places.give_back(shop, await task or 0)
     assert ledger.unsure.waiting  # or this test shows nothing
+    await asyncio.sleep(0.5)  # a statement can go on for a moment after its connection is gone
     await ledger.close()
     await places.close()
     assert await postgres.value("SELECT count(*) FROM hold WHERE tenant = $1", shop) == 0
     assert await postgres.value("SELECT count(*) FROM place WHERE tenant = $1", shop) == 0
     await postgres.close()
+
+
+class GoesSilent:
+    """Passes everything on to Postgres, until one connection hears a certain word and never speaks again."""
+
+    def __init__(self, address: str, word: bytes):
+        self.host, _, self.port = address.partition(":")
+        self.word = word
+        self.has_happened = False
+        self.tasks: set[asyncio.Task[None]] = set()
+
+    async def __call__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        to_reader, to_writer = await asyncio.open_connection(self.host, int(self.port))
+        is_silent = asyncio.Event()
+
+        async def pass_on(source: asyncio.StreamReader, target: asyncio.StreamWriter) -> None:
+            while data := await source.read(65_536):
+                if self.word in data and not self.has_happened:
+                    self.has_happened = True
+                    is_silent.set()
+                if not is_silent.is_set():
+                    target.write(data)
+
+        for source, target in ((reader, to_writer), (to_reader, writer)):
+            self.tasks.add(asyncio.create_task(pass_on(source, target)))
+
+
+@pytest.mark.parametrize("word", [b"CREATE TABLE", b"SELECT 'hello'"])
+async def test_one_silent_connection_is_one_failure(running_containers: Running, word: bytes):
+    """Whether it goes silent while the tables are made or later, the next ask gets a new connection."""
+    proxy = GoesSilent(await running_containers.ours.address("postgres", 5432), word)
+    server = await asyncio.start_server(proxy, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    address = f"postgresql://gateway:gateway-FAKEFAKEFAKE@127.0.0.1:{port}/gateway"
+    postgres = Postgres(address, patience=1, rest_seconds=0.1)
+    async with asyncio.timeout(3):
+        with pytest.raises(LedgerDown):
+            await postgres.value("SELECT 'hello'")
+    assert proxy.has_happened
+    await asyncio.sleep(0.2)
+    async with asyncio.timeout(3):
+        assert await postgres.value("SELECT 'hello again'") == "hello again"
+        await postgres.close()
+    server.close()
+    for task in proxy.tasks:
+        task.cancel()
+
+
+async def test_a_gateway_can_stop_while_postgres_is_silent(running_containers: Running):
+    postgres = Postgres(await running_containers.postgres_url(), patience=1)
+    await postgres.value("SELECT 1")
+    await running_containers.ours.compose("pause", "postgres")
+    try:
+        async with asyncio.timeout(3):
+            await postgres.close()
+    finally:
+        await running_containers.ours.compose("unpause", "postgres")
 
 
 async def test_the_statement_that_is_enough_for_sqlite_overspends_in_postgres(running_containers: Running):
