@@ -26,7 +26,7 @@ async def test_the_shop_comes_from_the_key_and_not_from_the_body(lab: Lab):
     async with door(lab) as client:
         reply = (await client.post("/v1/ask", json=body, headers=key_of(BIKES))).json()
         assert reply["status"] == "answered"
-        assert "14 days" in reply["text"]
+        assert "14 days" in reply["output"]["reply"]
         assert (await client.post("/v1/ask", json=body)).status_code == 401
 
 

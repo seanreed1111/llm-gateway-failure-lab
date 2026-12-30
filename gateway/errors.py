@@ -103,3 +103,9 @@ class LedgerDown(GatewayError):
 
 class TooBusy(GatewayError):
     """The tenant's own earlier asks took all the time."""
+
+
+class CheckFailed(GatewayError):
+    def __init__(self, problems: list[str]):
+        super().__init__(f"{len(problems)} checks failed")
+        self.problems = problems  # may quote the answer, so they stay out of the log

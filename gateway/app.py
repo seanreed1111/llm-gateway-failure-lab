@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ValidationError
 from gateway.errors import (
     BadRequest,
     BudgetSpent,
+    CheckFailed,
     Declined,
     GatewayError,
     LedgerDown,
@@ -30,6 +31,7 @@ class AskBody(BaseModel):
 
 class AskReply(BaseModel):
     status: Literal["answered", "needs_person", "try_later", "over_budget"]
+    output: dict[str, Any] | None = None
     text: str | None = None
     model: str | None = None
     reason: str | None = None
@@ -71,7 +73,7 @@ def create_app(settings: Settings, tasks: Mapping[str, Task]) -> FastAPI:
             raise HTTPException(422, f"facts: {error.error_count()} problems") from None
         try:
             answer = await gateway.ask(tenant, body.task, body.message, facts)
-        except Declined as error:
+        except (CheckFailed, Declined) as error:
             return AskReply(status="needs_person", reason=type(error).__name__)
         except BudgetSpent:
             response.status_code = 429
@@ -91,7 +93,8 @@ def create_app(settings: Settings, tasks: Mapping[str, Task]) -> FastAPI:
             return AskReply(status="try_later", reason="no model is available")
         return AskReply(
             status="answered",
-            text=answer.text,
+            output=answer.output.model_dump() if answer.output else None,
+            text=None if answer.output else answer.text,
             model=answer.model,
         )
 

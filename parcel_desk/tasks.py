@@ -1,10 +1,11 @@
-"""The two jobs Parcel Desk gives the gateway."""
+"""The two jobs Parcel Desk gives the gateway, with the checks only Parcel Desk can write."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from gateway.types import Task
+from gateway.types import Call, Task
 from parcel_desk.shops import SHOPS
 
 
@@ -52,6 +53,12 @@ class PolicyQuestion:
     def instructions(self, tenant: str) -> str:
         return f"{shop_rules(tenant)}\nTask: policy_question. Answer from one rule and name it."
 
+    def problems(self, call: Call, output: BaseModel) -> list[str]:
+        assert isinstance(output, PolicyReply)
+        rule = SHOPS[call.tenant].rules[output.rule]
+        invented = set(re.findall(r"\d+", output.reply)) - set(re.findall(r"\d+", rule))
+        return [f"the reply says {n}, the rule doesn't" for n in sorted(invented)]
+
 
 class RefundRequest:
     name = "refund_request"
@@ -65,6 +72,24 @@ class RefundRequest:
             f"{shop_rules(tenant)}\nTask: refund_request. Use the one rule that gives the customer more."
             " Amounts are in cents."
         )
+
+    def problems(self, call: Call, output: BaseModel) -> list[str]:
+        assert isinstance(output, RefundDraft)
+        order, found = call.facts, []
+        if output.order_id != order["order_id"]:
+            found.append("wrong order")
+        match output.rule:
+            case "late":
+                late = order["days_late"] > 5
+                most = order["total_cents"] * SHOPS[call.tenant].late_percent // 100 if late else 0
+            case _:
+                most = order["items"].get(output.item, 0)
+        if not 0 <= output.refund_cents <= most:
+            found.append(f"{output.refund_cents} cents is over the {most} this rule allows")
+        said = {round(float(n) * 100) for n in re.findall(r"\$(\d+(?:\.\d\d)?)", output.reply)}
+        if said - {output.refund_cents}:
+            found.append("the reply promises a different amount")
+        return found
 
 
 TASKS: dict[str, Task] = {"policy_question": PolicyQuestion(), "refund_request": RefundRequest()}

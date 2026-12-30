@@ -35,6 +35,7 @@ class Trace:
 
     attempts: list[Attempt] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # never customer text
+    failed_checks: list[str] = field(default_factory=list)  # may quote the answer
     on_attempt: Callable[[Attempt], None] | None = None
 
     def add(self, attempt: Attempt) -> None:
@@ -71,6 +72,7 @@ class Call:
 class Answer:
     text: str
     model: str
+    output: BaseModel | None = None
 
 
 @dataclass(frozen=True)
@@ -113,3 +115,4 @@ class Task(Protocol):
     max_output: int
 
     def instructions(self, tenant: str) -> str: ...
+    def problems(self, call: Call, output: BaseModel) -> list[str]: ...

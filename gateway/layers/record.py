@@ -53,6 +53,7 @@ class Record:
             if self.logs_content:  # off unless someone turns it on
                 row["message"] = redact(call.message)
                 row["answer"] = redact(answer.text) if answer else None
+                row["failed_checks"] = [redact(problem) for problem in call.trace.failed_checks]
             self.log.info("ask", **row)
 
     def _attempt(self, request_id: str, tenant: str, attempt: Attempt) -> None:

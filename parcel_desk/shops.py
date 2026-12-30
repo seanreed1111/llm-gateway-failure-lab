@@ -8,6 +8,7 @@ class Shop:
     name: str
     site: str
     rules: dict[str, str]
+    late_percent: int
 
 
 SHOPS = {
@@ -19,6 +20,7 @@ SHOPS = {
             "damaged": "A damaged item is refunded at the price of that item.",
             "late": "An order that is more than 5 days late gets 10% off.",
         },
+        late_percent=10,
     ),
     "northside-bikes": Shop(
         "Northside Bikes",
@@ -28,6 +30,7 @@ SHOPS = {
             "damaged": "A damaged item is refunded at the price of that item.",
             "late": "An order that is more than 5 days late gets 5% off.",
         },
+        late_percent=5,
     ),
     "paperlark": Shop(
         "Paperlark",
@@ -37,6 +40,7 @@ SHOPS = {
             "damaged": "A damaged item is refunded at the price of that item.",
             "late": "An order that is more than 5 days late gets 10% off.",
         },
+        late_percent=10,
     ),
 }
 
