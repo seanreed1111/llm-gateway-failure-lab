@@ -44,6 +44,7 @@ def shop_rules(tenant: str) -> str:
 
 class PolicyQuestion:
     name = "policy_question"
+    prompt_version = "policy-1"
     facts: type[BaseModel] = NoFacts
     output: type[BaseModel] = PolicyReply
     max_output = 2_000
@@ -54,6 +55,7 @@ class PolicyQuestion:
 
 class RefundRequest:
     name = "refund_request"
+    prompt_version = "refund-1"
     facts: type[BaseModel] = OrderFacts
     output: type[BaseModel] = RefundDraft
     max_output = 2_000

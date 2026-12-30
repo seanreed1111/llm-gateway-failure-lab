@@ -4,13 +4,15 @@ import asyncio
 import logging
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, MutableMapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import structlog
 from fastapi import FastAPI
 from pydantic import SecretStr
+from structlog.testing import capture_logs
 
 from drills.report import Report
 from gateway.app import create_app, real_providers
@@ -47,12 +49,15 @@ class Lab:
 
     state: Standin
     url: str
+    missing_step: int | None = None  # a test leaves one step out, to prove that its drill notices
     opened: list[Gateway] = field(default_factory=list)
 
     def settings(self, step: int, **changes: Any) -> Settings:
         return lab_settings(self.url, step, **changes)
 
     def gateway(self, step: int, **changes: Any) -> Gateway:
+        if step == self.missing_step:
+            step -= 1
         settings = self.settings(step, **changes)
         self.opened.append(Gateway(settings, real_providers(settings), TASKS))
         return self.opened[-1]
@@ -68,15 +73,27 @@ class Lab:
 
 
 @asynccontextmanager
-async def open_lab() -> AsyncIterator[Lab]:
+async def open_lab(missing_step: int | None = None) -> AsyncIterator[Lab]:
+    structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.WARNING))
     logging.getLogger("asyncio").setLevel(logging.ERROR)  # hang-ups by impatient clients are part of a drill
     state = Standin()
     async with running(state) as url:
-        lab = Lab(state, url)
+        lab = Lab(state, url, missing_step)
         try:
             yield lab
         finally:
             await lab.close()  # a forgotten connection can disturb a later one
+
+
+@contextmanager
+def log_rows() -> Iterator[list[MutableMapping[str, Any]]]:
+    """Collect the log's rows, which the lab hides the rest of the time."""
+    structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.INFO))
+    try:
+        with capture_logs() as rows:
+            yield rows
+    finally:
+        structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.WARNING))
 
 
 async def attempt(gateway: Gateway, *ask: Any) -> tuple[Answer | str, Trace]:

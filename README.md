@@ -2,7 +2,7 @@
 
 A small gateway that sits between an app and its AI language models, built one safeguard at a time, for developers and teams who want to see each failure happen and be handled.
 
-> **Status: in progress.** This is step 1 of the gateway's ten. The rest follow, one commit each.
+> **Status: in progress.** This is step 2 of the gateway's ten. The rest follow, one commit each.
 
 ## Why this exists
 
@@ -20,6 +20,7 @@ This project will show, with code that anyone can run for free, how one well-pla
 | httpx2 | 2.18.4 | Async HTTP |
 | Pydantic | 2.14.4 | Typed requests and typed model output |
 | pydantic-settings | 2.16.4 | One settings object, read once at startup |
+| structlog | 26.1.0 | One log row for each request |
 | uv | 0.11.32 | Installs the exact packages in the lockfile |
 | pytest, Pyright, Ruff | 9.2.0, 1.1.414, 0.17.8 | Tests, type checks, lint and format |
 | gitleaks, zizmor | 8.30.1, 1.33.1 | Keep secrets out of the repo, and check the CI workflows |
@@ -33,6 +34,7 @@ Each safeguard is one step, and each step has a drill: a small program that make
 | --- | --- | --- | --- |
 | 1. One door | The model stops half way, with no error | Half an answer is taken for a whole one | A clear error of our own |
 | 1. One door | A shop names another shop in its request | It gets the other shop's rules | It gets its own, because its key decides |
+| 2. Record | Someone asks what happened to a request | No trace of it | The model, the outcome and the cost, without the customer's words |
 
 The waits are shortened for the lab. The answers are scripted, so the numbers show how the gateway behaves, and say nothing about how good a real model is.
 
@@ -41,6 +43,7 @@ The waits are shortened for the lab. The answers are scripted, so the numbers sh
 The app sends every question to the gateway, with the shop's key. The question passes through the layers from the outside in, and the answer comes back out the same way.
 
 - **`gateway/`:** the door (`app.py`), one request to one model (`attempt.py`), the providers' formats (`providers.py`), and the order of the layers (`stack.py`).
+- **`gateway/layers/`:** one small class for each safeguard.
 - **`parcel_desk/`:** the three invented shops and the two jobs they give the gateway.
 - **`standin/`:** a stand-in for the model providers. It speaks their real streaming formats on your own machine, and fails on command.
 - **`drills/`:** one drill for each step.
@@ -60,7 +63,7 @@ uv sync
 ```bash
 uv run python -m drills                          # every drill, in under a minute
 uv run python -m drills.step_01_one_door         # one drill
-GATEWAY_LAB_STEP=1 uv run python -m drills.serve   # the gateway on port 8000, built up to one step
+GATEWAY_LAB_STEP=2 uv run python -m drills.serve   # the gateway on port 8000, built up to one step
 ```
 
 With `drills.serve` running, ask it something from a second terminal:

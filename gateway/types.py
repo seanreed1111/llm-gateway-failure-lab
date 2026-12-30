@@ -30,12 +30,15 @@ class Attempt:
 
 @dataclass
 class Trace:
-    """What happened to one ask. Every attempt is written down here."""
+    """What happened to one ask. Layers write here, the record layer reads it."""
 
     attempts: list[Attempt] = field(default_factory=list)
+    on_attempt: Callable[[Attempt], None] | None = None
 
     def add(self, attempt: Attempt) -> None:
         self.attempts.append(attempt)
+        if self.on_attempt:
+            self.on_attempt(attempt)
 
     @property
     def cost(self) -> int:
@@ -95,6 +98,7 @@ class Task(Protocol):
     """What the app team tells the gateway about one kind of ask."""
 
     name: str
+    prompt_version: str
     facts: type[BaseModel]
     output: type[BaseModel]
     max_output: int

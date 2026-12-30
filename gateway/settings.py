@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 1  # how many of the ten steps are built
+LATEST_STEP = 2  # how many of the ten steps are built
 
 
 class Settings(BaseSettings):
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     claude_key: SecretStr
     claude_url: str = "https://api.anthropic.com"
     tenant_keys: dict[str, SecretStr] = Field(default_factory=dict)
+    logs_content: bool = False
     lab_step: int = Field(default=LATEST_STEP, ge=1, le=LATEST_STEP)
 
 
