@@ -1,17 +1,20 @@
-"""The innermost part: one request to one model, counted and read to its end."""
+"""The innermost part: one request to one model, timed, counted and read to its end."""
 
+import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 
 from gateway.errors import (
     CutOff,
     Declined,
     GatewayError,
+    OutOfTime,
     ProviderFailure,
     ShapeMissed,
+    TooSlow,
     Truncated,
 )
-from gateway.settings import price
+from gateway.settings import TimeLimits, price
 from gateway.types import Answer, Attempt, Call, Done, Piece, Provider
 
 
@@ -40,16 +43,19 @@ def must_be_finished(done: Done | None) -> Done:
 
 
 class OneAttempt:
-    def __init__(self, providers: Mapping[str, Provider]):
+    def __init__(self, providers: Mapping[str, Provider], limits: TimeLimits | None):
         self.providers = providers
+        self.limits = limits  # None below step 3
 
     async def __call__(self, call: Call) -> Answer:
+        if call.seconds_left() <= 0:
+            raise OutOfTime("no time left to start")
         started = time.monotonic()
         parts: list[str] = []
         done: Done | None = None
         result, billed = "unfinished", True
         try:
-            async for event in self.providers[call.target.provider].stream(call):
+            async for event in self._timed(self.providers[call.target.provider].stream(call), call):
                 match event:
                     case Piece(text):
                         parts.append(text)
@@ -83,3 +89,23 @@ class OneAttempt:
             seconds=took,
             model_answered=done.model if done else None,
         )
+
+    async def _timed(self, events: AsyncIterator[Piece | Done], call: Call) -> AsyncIterator[Piece | Done]:
+        if self.limits is None:
+            async for event in events:
+                yield event
+            return
+        waiting_for, limit = "the first sign of life", self.limits.first_sign
+        while True:
+            left = call.seconds_left()
+            try:
+                async with asyncio.timeout(max(0.0, min(limit, left))):
+                    event = await anext(events)
+            except StopAsyncIteration:
+                return
+            except TimeoutError:
+                if left < limit:  # our clock ran out first
+                    raise OutOfTime(f"no time left for {waiting_for}") from None
+                raise TooSlow(f"gave up waiting for {waiting_for}") from None
+            yield event
+            waiting_for, limit = "more text", self.limits.gap

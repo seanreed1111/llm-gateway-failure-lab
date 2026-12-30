@@ -1,9 +1,15 @@
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 2  # how many of the ten steps are built
+LATEST_STEP = 3  # how many of the ten steps are built
+
+
+class TimeLimits(BaseModel):
+    first_sign: float = 20.0  # seconds until the first event of any kind
+    gap: float = 15.0  # seconds between two events
+    total: float = 60.0  # seconds for everything
 
 
 class Settings(BaseSettings):
@@ -15,6 +21,7 @@ class Settings(BaseSettings):
     claude_url: str = "https://api.anthropic.com"
     tenant_keys: dict[str, SecretStr] = Field(default_factory=dict)
     logs_content: bool = False
+    time_limits: TimeLimits = TimeLimits()
     lab_step: int = Field(default=LATEST_STEP, ge=1, le=LATEST_STEP)
 
 

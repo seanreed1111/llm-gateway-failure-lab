@@ -1,7 +1,8 @@
 """The words every part of the gateway shares."""
 
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from pydantic import BaseModel
@@ -56,6 +57,13 @@ class Call:
     facts: dict[str, Any]  # from the shop's own database: trusted
     target: Target
     trace: Trace
+    deadline: float | None = None  # a time.monotonic() value
+
+    def but(self, **changes: Any) -> "Call":
+        return replace(self, **changes)
+
+    def seconds_left(self) -> float:
+        return float("inf") if self.deadline is None else self.deadline - time.monotonic()
 
 
 @dataclass(frozen=True)

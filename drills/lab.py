@@ -17,7 +17,7 @@ from structlog.testing import capture_logs
 from drills.report import Report
 from gateway.app import create_app, real_providers
 from gateway.errors import GatewayError
-from gateway.settings import Settings
+from gateway.settings import Settings, TimeLimits
 from gateway.stack import Gateway
 from gateway.types import Answer, Trace
 from parcel_desk.shops import ORDER, SHOPS
@@ -29,6 +29,7 @@ CHIPPED = "My order came over a week late and one of the blue cups is chipped. W
 RETURNS = "What is your return policy?"
 REFUND = (FERN, "refund_request", CHIPPED, ORDER)
 POLICY = (FERN, "policy_question", RETURNS)
+IMPATIENT = TimeLimits(first_sign=0.3, gap=0.3, total=2)  # for the drills and tests about waiting
 
 
 def lab_settings(url: str, step: int | None, **changes: Any) -> Settings:
@@ -37,6 +38,7 @@ def lab_settings(url: str, step: int | None, **changes: Any) -> Settings:
         "claude_key": SecretStr("claude-FAKEFAKEFAKE"),
         "claude_url": url,
         "tenant_keys": {name: SecretStr(f"{name}-FAKEFAKEFAKE") for name in SHOPS},
+        "time_limits": TimeLimits(first_sign=2, gap=2, total=10),
     }
     if step is not None:
         values["lab_step"] = step

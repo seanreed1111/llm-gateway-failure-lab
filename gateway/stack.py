@@ -7,6 +7,7 @@ from typing import Any
 
 from gateway.attempt import OneAttempt
 from gateway.layers.record import Record
+from gateway.layers.time_limits import Deadline
 from gateway.settings import STRONG, Settings
 from gateway.types import Answer, Call, Layer, Next, Provider, Task, Trace
 
@@ -23,6 +24,7 @@ def build_layers(settings: Settings, step: int) -> list[Layer]:
     """(step that adds it, layer), listed from the outside in."""
     everything: list[tuple[int, Layer]] = [
         (2, Record(logs_content=settings.logs_content)),
+        (3, Deadline(settings.time_limits.total)),
     ]
     return [layer for added_in, layer in everything if added_in <= step]
 
@@ -32,7 +34,8 @@ class Gateway:
         self.tasks = tasks
         self.providers = providers
         self.layers = build_layers(settings, settings.lab_step)
-        self.innermost = OneAttempt(providers)
+        limits = settings.time_limits if settings.lab_step >= 3 else None
+        self.innermost = OneAttempt(providers, limits)
         self.run = chain(self.layers, self.innermost)
 
     async def close(self) -> None:

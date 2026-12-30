@@ -40,6 +40,18 @@ class CutOff(ProviderFailure):
     maybe_billed = True
 
 
+class TooSlow(ProviderFailure):
+    """The model took too long."""
+
+    maybe_billed = True
+
+
+class OutOfTime(ProviderFailure):
+    """Our own deadline ran out. That isn't the model's fault."""
+
+    maybe_billed = True
+
+
 class Truncated(ProviderFailure):
     """The answer hit the output limit."""
 
