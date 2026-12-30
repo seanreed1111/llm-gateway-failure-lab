@@ -1,6 +1,7 @@
 """The innermost part: one request to one model, timed, counted and read to its end."""
 
 import asyncio
+import math
 import time
 from collections.abc import AsyncIterator, Mapping
 
@@ -25,6 +26,12 @@ def all_text(call: Call) -> str:
 def likely_tokens(text: str) -> int:
     """About four characters to a token in English. For counting what a provider didn't report."""
     return len(text) // 4 + 1
+
+
+def most_it_could_cost(call: Call) -> int:
+    """High on purpose: a token per byte, the price of writing it all to the cache, and a full-length answer."""
+    tokens_in = math.ceil(1.25 * (len(all_text(call).encode()) + 500))
+    return price(call.target.model, tokens_in, call.task.max_output)
 
 
 def must_be_finished(done: Done | None) -> Done:

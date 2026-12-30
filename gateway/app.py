@@ -10,8 +10,11 @@ from pydantic import BaseModel, Field, ValidationError
 
 from gateway.errors import (
     BadRequest,
+    BudgetSpent,
     Declined,
     GatewayError,
+    LedgerDown,
+    TooBusy,
 )
 from gateway.providers import ClaudeProvider, MistralProvider
 from gateway.settings import Settings
@@ -26,7 +29,7 @@ class AskBody(BaseModel):
 
 
 class AskReply(BaseModel):
-    status: Literal["answered", "needs_person", "try_later"]
+    status: Literal["answered", "needs_person", "try_later", "over_budget"]
     text: str | None = None
     model: str | None = None
     reason: str | None = None
@@ -70,6 +73,16 @@ def create_app(settings: Settings, tasks: Mapping[str, Task]) -> FastAPI:
             answer = await gateway.ask(tenant, body.task, body.message, facts)
         except Declined as error:
             return AskReply(status="needs_person", reason=type(error).__name__)
+        except BudgetSpent:
+            response.status_code = 429
+            return AskReply(status="over_budget", reason="the daily budget is spent")
+        except TooBusy:
+            response.status_code = 429
+            response.headers["Retry-After"] = "5"
+            return AskReply(status="try_later", reason="this shop has too many asks waiting")
+        except LedgerDown:
+            response.status_code = 503
+            return AskReply(status="try_later", reason="the budget can't be read")
         except BadRequest as error:
             raise HTTPException(500, "the gateway sent a bad request") from error
         except GatewayError:

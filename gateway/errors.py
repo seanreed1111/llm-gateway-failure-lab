@@ -91,3 +91,15 @@ class BadRequest(GatewayError):
 
 class Declined(GatewayError):
     """The model refused. This arrives with HTTP 200."""
+
+
+class BudgetSpent(GatewayError):
+    """The tenant's money for today is gone."""
+
+
+class LedgerDown(GatewayError):
+    """We can't tell what has been spent, so we don't spend."""
+
+
+class TooBusy(GatewayError):
+    """The tenant's own earlier asks took all the time."""

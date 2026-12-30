@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 5  # how many of the ten steps are built
+LATEST_STEP = 6  # how many of the ten steps are built
 
 
 class TimeLimits(BaseModel):
@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     mistral_key: SecretStr
     mistral_url: str = "https://api.mistral.ai"
     tenant_keys: dict[str, SecretStr] = Field(default_factory=dict)
+    daily_budget_usd: dict[str, float] = Field(default_factory=dict)
+    asks_at_once_per_tenant: int = 4
+    ledger_path: str = "ledger.sqlite3"
     logs_content: bool = False
     time_limits: TimeLimits = TimeLimits()
     retry: RetryRules = RetryRules()

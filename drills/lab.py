@@ -40,6 +40,8 @@ def lab_settings(url: str, step: int | None, **changes: Any) -> Settings:
         "mistral_key": SecretStr("mistral-FAKEFAKEFAKE"),
         "mistral_url": url,
         "tenant_keys": {name: SecretStr(f"{name}-FAKEFAKEFAKE") for name in SHOPS},
+        "daily_budget_usd": dict.fromkeys(SHOPS, 5.0),
+        "ledger_path": ":memory:",
         "time_limits": TimeLimits(first_sign=2, gap=2, total=10),
         "retry": RetryRules(first_wait=0.05, longest_wait=0.5),
         "breaker": BreakerRules(failures=5, rest_seconds=0.5),

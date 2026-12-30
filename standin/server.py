@@ -38,6 +38,7 @@ CLEAR = Weather()
 class Standin:
     now: dict[str, Weather] = field(default_factory=dict)  # by provider, until changed
     queue: dict[str, deque[Weather]] = field(default_factory=dict)  # used first, one per request
+    room_for: int = 10_000  # requests at once, across all tenants
     seen: list[tuple[str, str]] = field(default_factory=list)
     busy: int = 0
 
@@ -72,7 +73,7 @@ def make_app(state: Standin) -> FastAPI:
     ) -> JSONResponse | StreamingResponse:
         weather = state.next_weather(provider)
         state.seen.append((provider, body["model"]))
-        status = weather.status
+        status = 429 if state.busy >= state.room_for else weather.status
         if status != 200:
             headers = {} if weather.retry_after is None else {"retry-after": str(weather.retry_after)}
             kind = {429: "rate_limit_error", 404: "not_found_error", 529: "overloaded_error"}.get(
