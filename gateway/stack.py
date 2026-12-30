@@ -6,10 +6,11 @@ from functools import partial
 from typing import Any
 
 from gateway.attempt import OneAttempt
+from gateway.layers.fallback import Breaker, Fallback
 from gateway.layers.record import Record
 from gateway.layers.retries import Retries
 from gateway.layers.time_limits import Deadline
-from gateway.settings import STRONG, Settings
+from gateway.settings import BACKUP_FOR, STRONG, Settings
 from gateway.types import Answer, Call, Layer, Next, Provider, Task, Trace
 
 
@@ -26,7 +27,9 @@ def build_layers(settings: Settings, step: int) -> list[Layer]:
     everything: list[tuple[int, Layer]] = [
         (2, Record(logs_content=settings.logs_content)),
         (3, Deadline(settings.time_limits.total)),
+        (5, Fallback(BACKUP_FOR)),
         (4, Retries(settings.retry)),
+        (5, Breaker(settings.breaker)),
     ]
     return [layer for added_in, layer in everything if added_in <= step]
 

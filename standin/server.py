@@ -1,4 +1,4 @@
-"""A stand-in for a model provider. It speaks its real streaming format over real HTTP on this machine,
+"""A stand-in for two model providers. It speaks their real streaming formats over real HTTP on this machine,
 and fails on command. Its answers are scripted: it says nothing about how a real model behaves."""
 
 import asyncio
@@ -117,6 +117,12 @@ def make_app(state: Standin) -> FastAPI:
             "claude", body, body["system"][0]["text"], body["messages"][0]["content"], claude_frames
         )
 
+    @app.post("/v1/chat/completions")
+    async def mistral(request: Request):
+        body = await request.json()
+        system, user = (m["content"] for m in body["messages"])
+        return await answer("mistral", body, system, user, mistral_frames)
+
     return app
 
 
@@ -148,6 +154,19 @@ def claude_frames(model: str, tokens_in: int, tokens_out: int, stop: str | None)
         + sse("message_stop")
     )
     return start, lambda t: sse("content_block_delta", index=0, delta={"type": "text_delta", "text": t}), end
+
+
+def mistral_frames(model: str, tokens_in: int, tokens_out: int, stop: str | None):
+    def chunk(delta: dict, finish: str | None = None, **more) -> str:
+        choice = {"index": 0, "delta": delta, "finish_reason": finish}
+        return f"data: {json.dumps({'id': 'standin', 'model': model, 'choices': [choice], **more})}\n\n"
+
+    usage = {"prompt_tokens": tokens_in, "completion_tokens": tokens_out}
+    return (
+        chunk({"role": "assistant", "content": ""}),
+        lambda t: chunk({"content": t}),
+        (chunk({"content": ""}, stop or "stop", usage=usage) + "data: [DONE]\n\n"),
+    )
 
 
 @asynccontextmanager

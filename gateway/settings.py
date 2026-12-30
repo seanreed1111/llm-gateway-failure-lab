@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 4  # how many of the ten steps are built
+LATEST_STEP = 5  # how many of the ten steps are built
 
 
 class TimeLimits(BaseModel):
@@ -20,6 +20,11 @@ class RetryRules(BaseModel):
     earned_per_success: float = 0.1
 
 
+class BreakerRules(BaseModel):
+    failures: int = 5
+    rest_seconds: float = 30.0
+
+
 class Settings(BaseSettings):
     """The only place that reads the environment, once, at startup."""
 
@@ -27,20 +32,30 @@ class Settings(BaseSettings):
 
     claude_key: SecretStr
     claude_url: str = "https://api.anthropic.com"
+    mistral_key: SecretStr
+    mistral_url: str = "https://api.mistral.ai"
     tenant_keys: dict[str, SecretStr] = Field(default_factory=dict)
     logs_content: bool = False
     time_limits: TimeLimits = TimeLimits()
     retry: RetryRules = RetryRules()
+    breaker: BreakerRules = BreakerRules()
     lab_step: int = Field(default=LATEST_STEP, ge=1, le=LATEST_STEP)
 
 
 STRONG = Target("claude", "claude-opus-5-6")
+BACKUP_FOR = {
+    STRONG: Target("mistral", "mistral-large-4-0"),
+}
 
 # Dollars per million tokens: input, output, input read from the provider's cache.
 # A dollar per million tokens is one micro-dollar per token.
 PRICES = {
     "claude-opus-5-6": (4.00, 20.00, 0.20),
+    "mistral-large-4-0": (0.70, 2.10, 0.70),
 }
+
+# Providers that charge for the whole answer even when we hang up half way.
+BILLS_AFTER_HANG_UP = {"mistral"}
 
 
 def price(model: str, tokens_in: int, tokens_out: int, tokens_cached: int = 0) -> int:

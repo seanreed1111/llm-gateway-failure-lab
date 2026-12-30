@@ -6,9 +6,10 @@ class GatewayError(Exception):
 
 
 class ProviderFailure(GatewayError):
-    """Something went wrong at the provider."""
+    """Something went wrong at one provider. Another provider may still answer."""
 
     worth_retrying = True  # could the same request work in a moment?
+    counts_against_health = True  # does it say the provider is unwell?
     maybe_billed = False  # could the provider have started work?
 
     def __init__(self, detail: str = "", retry_after: float | None = None):
@@ -19,11 +20,14 @@ class ProviderFailure(GatewayError):
 class RateLimited(ProviderFailure):
     """429: we sent too much. The provider is fine."""
 
+    counts_against_health = False
+
 
 class AccountProblem(ProviderFailure):
-    """A revoked key, an unpaid bill or a spend cap. A person has to fix it."""
+    """A revoked key, an unpaid bill or a spend cap. A person has to fix it, but the backup has its own account."""
 
     worth_retrying = False
+    counts_against_health = False
 
 
 class Overloaded(ProviderFailure):
@@ -57,6 +61,7 @@ class OutOfTime(ProviderFailure):
     """Our own deadline ran out. That isn't the model's fault."""
 
     worth_retrying = False
+    counts_against_health = False
     maybe_billed = True
 
 
@@ -64,14 +69,24 @@ class Truncated(ProviderFailure):
     """The answer hit the output limit. The same request would hit it again."""
 
     worth_retrying = False
+    counts_against_health = False
 
 
 class ShapeMissed(ProviderFailure):
     """The provider says that the model never matched our schema. Trying again can work."""
 
+    counts_against_health = False
+
+
+class BreakerOpen(ProviderFailure):
+    """We stopped asking this model for a while. Nothing was sent."""
+
+    worth_retrying = False
+    counts_against_health = False
+
 
 class BadRequest(GatewayError):
-    """400, 413 or 422: we built a bad request."""
+    """400, 413 or 422: we built a bad request. No other provider will fix it."""
 
 
 class Declined(GatewayError):

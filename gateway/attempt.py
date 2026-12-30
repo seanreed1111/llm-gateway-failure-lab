@@ -14,7 +14,7 @@ from gateway.errors import (
     TooSlow,
     Truncated,
 )
-from gateway.settings import TimeLimits, price
+from gateway.settings import BILLS_AFTER_HANG_UP, TimeLimits, price
 from gateway.types import Answer, Attempt, Call, Done, Piece, Provider
 
 
@@ -79,7 +79,8 @@ class OneAttempt:
             tokens_in, tokens_out, cached = done.tokens_in, done.tokens_out, done.tokens_cached
         elif billed:  # no usage report came, so guess
             tokens_in = likely_tokens(all_text(call))
-            tokens_out = likely_tokens("".join(parts))
+            full = call.target.provider in BILLS_AFTER_HANG_UP
+            tokens_out = call.task.max_output if full else likely_tokens("".join(parts))
         return Attempt(
             target=call.target,
             result=result,

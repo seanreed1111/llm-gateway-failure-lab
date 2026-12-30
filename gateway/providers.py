@@ -1,4 +1,4 @@
-"""A real wire format behind a Protocol. The adapter turns its provider's errors into ours."""
+"""Two real wire formats behind one Protocol. Each adapter turns its provider's errors into ours."""
 
 import json
 import math
@@ -92,6 +92,64 @@ def from_claude(error: anthropic.APIStatusError) -> GatewayError:
             kind or "", 500
         )
     return from_status(status, error.response.headers.get("retry-after"))
+
+
+class MistralProvider:
+    """Mistral's chat API. Many other servers speak the same format."""
+
+    def __init__(self, key: str, url: str):
+        self.client = httpx2.AsyncClient(
+            base_url=url, headers={"Authorization": f"Bearer {key}"}, timeout=httpx2.Timeout(10, read=None)
+        )
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    async def stream(self, call: Call) -> AsyncIterator[Piece | Done]:
+        body = {
+            "model": call.target.model,
+            "max_tokens": call.task.max_output,
+            "stream": True,
+            "messages": [
+                {"role": "system", "content": call.task.instructions(call.tenant)},
+                {"role": "user", "content": user_text(call)},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": call.task.name,
+                    "strict": True,
+                    "schema": call.task.output.model_json_schema(),
+                },
+            },
+        }
+        has_started = has_finished = False
+        try:
+            async with self.client.stream("POST", "/v1/chat/completions", json=body) as response:
+                if response.status_code != 200:
+                    raise from_status(response.status_code, response.headers.get("retry-after"))
+                async for line in response.aiter_lines():
+                    if not line.startswith("data: ") or line == "data: [DONE]":
+                        continue
+                    chunk = json.loads(line[6:])
+                    choice = chunk["choices"][0]
+                    has_started = True
+                    yield Piece(choice["delta"].get("content") or "")
+                    if choice.get("finish_reason"):
+                        has_finished = True
+                        use = chunk["usage"]
+                        yield Done(
+                            chunk["model"],
+                            choice["finish_reason"],
+                            use["prompt_tokens"],
+                            use["completion_tokens"],
+                        )
+        except httpx2.RequestError as error:
+            raise (CutOff if has_started else Broken)(type(error).__name__) from error
+        except NONSENSE as error:
+            raise (CutOff if has_started else Broken)("unreadable reply") from error
+        if not has_finished:
+            raise CutOff("no finish_reason")
 
 
 def from_status(status: int, retry_after: str | None) -> GatewayError:

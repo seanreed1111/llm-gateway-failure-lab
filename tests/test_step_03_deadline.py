@@ -8,7 +8,7 @@ from standin.server import Weather
 
 
 async def test_the_whole_deadline_covers_every_try(lab: Lab):
-    lab.state.now["claude"] = Weather(silent_for=5)
+    lab.state.now = {name: Weather(silent_for=5) for name in ("claude", "mistral")}
     started = asyncio.get_running_loop().time()
     result, _ = await attempt(lab.gateway(LATEST_STEP, time_limits=IMPATIENT), *REFUND)
     assert result == "TooSlow"

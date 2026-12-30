@@ -31,7 +31,7 @@ async def test_the_shop_comes_from_the_key_and_not_from_the_body(lab: Lab):
 
 
 async def test_an_outage_is_a_plain_try_later(lab: Lab):
-    lab.state.now["claude"] = Weather(status=529)
+    lab.state.now = {"claude": Weather(status=529), "mistral": Weather(status=529)}
     async with door(lab) as client:
         body = {"task": "policy_question", "message": RETURNS}
         down = await client.post("/v1/ask", json=body, headers=key_of(BIKES))

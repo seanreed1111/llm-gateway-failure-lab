@@ -56,7 +56,7 @@ class Record:
             self.log.info("ask", **row)
 
     def _attempt(self, request_id: str, tenant: str, attempt: Attempt) -> None:
-        # A revoked key or a spend cap needs a person today.
+        # A revoked key or a spend cap needs a person today, even though the backup hides it.
         write = self.log.error if attempt.result == "AccountProblem" else self.log.info
         write(
             "attempt",

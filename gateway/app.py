@@ -13,7 +13,7 @@ from gateway.errors import (
     Declined,
     GatewayError,
 )
-from gateway.providers import ClaudeProvider
+from gateway.providers import ClaudeProvider, MistralProvider
 from gateway.settings import Settings
 from gateway.stack import Gateway
 from gateway.types import Provider, Task
@@ -35,6 +35,7 @@ class AskReply(BaseModel):
 def real_providers(settings: Settings) -> dict[str, Provider]:
     return {
         "claude": ClaudeProvider(settings.claude_key.get_secret_value(), settings.claude_url),
+        "mistral": MistralProvider(settings.mistral_key.get_secret_value(), settings.mistral_url),
     }
 
 
