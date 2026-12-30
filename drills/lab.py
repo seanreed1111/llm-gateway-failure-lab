@@ -1,0 +1,118 @@
+"""Settings and helpers for the drills. Waits are short, so a drill takes seconds."""
+
+import asyncio
+import logging
+import sys
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Any
+
+from fastapi import FastAPI
+from pydantic import SecretStr
+
+from drills.report import Report
+from gateway.app import create_app, real_providers
+from gateway.errors import GatewayError
+from gateway.settings import Settings
+from gateway.stack import Gateway
+from gateway.types import Answer, Trace
+from parcel_desk.shops import ORDER, SHOPS
+from parcel_desk.tasks import TASKS
+from standin.server import Standin, running
+
+FERN, BIKES, PAPER = SHOPS
+CHIPPED = "My order came over a week late and one of the blue cups is chipped. What can you do?"
+RETURNS = "What is your return policy?"
+REFUND = (FERN, "refund_request", CHIPPED, ORDER)
+POLICY = (FERN, "policy_question", RETURNS)
+
+
+def lab_settings(url: str, step: int | None, **changes: Any) -> Settings:
+    """step=None leaves the step to the environment variable GATEWAY_LAB_STEP."""
+    values: dict[str, Any] = {
+        "claude_key": SecretStr("claude-FAKEFAKEFAKE"),
+        "claude_url": url,
+        "tenant_keys": {name: SecretStr(f"{name}-FAKEFAKEFAKE") for name in SHOPS},
+    }
+    if step is not None:
+        values["lab_step"] = step
+    return Settings(**(values | changes))
+
+
+@dataclass
+class Lab:
+    """A stand-in to upset, and gateways built up to any step."""
+
+    state: Standin
+    url: str
+    opened: list[Gateway] = field(default_factory=list)
+
+    def settings(self, step: int, **changes: Any) -> Settings:
+        return lab_settings(self.url, step, **changes)
+
+    def gateway(self, step: int, **changes: Any) -> Gateway:
+        settings = self.settings(step, **changes)
+        self.opened.append(Gateway(settings, real_providers(settings), TASKS))
+        return self.opened[-1]
+
+    def app(self, step: int) -> FastAPI:
+        app = create_app(self.settings(step), TASKS)
+        self.opened.append(app.state.gateway)
+        return app
+
+    async def close(self) -> None:
+        for gateway in self.opened:
+            await gateway.close()
+
+
+@asynccontextmanager
+async def open_lab() -> AsyncIterator[Lab]:
+    logging.getLogger("asyncio").setLevel(logging.ERROR)  # hang-ups by impatient clients are part of a drill
+    state = Standin()
+    async with running(state) as url:
+        lab = Lab(state, url)
+        try:
+            yield lab
+        finally:
+            await lab.close()  # a forgotten connection can disturb a later one
+
+
+async def attempt(gateway: Gateway, *ask: Any) -> tuple[Answer | str, Trace]:
+    """The answer, or the name of the error, with the trace."""
+    trace = Trace()
+    try:
+        return await gateway.ask(*ask, trace=trace), trace
+    except GatewayError as error:
+        return type(error).__name__, trace
+
+
+async def timed[T](awaitable: Awaitable[T]) -> tuple[T, float]:
+    started = time.monotonic()
+    result = await awaitable
+    return result, time.monotonic() - started
+
+
+def named(result: Answer | str) -> str:
+    return result if isinstance(result, str) else f"answer from {result.model}"
+
+
+def results(trace: Trace) -> list[str]:
+    return [a.result for a in trace.attempts]
+
+
+Drill = Callable[[Lab, Report], Awaitable[None]]
+
+
+def run_alone(*drills: Drill) -> None:
+    """Run some drills, and leave with exit code 1 if any number is wrong."""
+
+    async def run() -> int:
+        report = Report()
+        for drill in drills:
+            async with open_lab() as lab:
+                await drill(lab, report)
+        return report.exit_code()
+
+    sys.exit(asyncio.run(run()))

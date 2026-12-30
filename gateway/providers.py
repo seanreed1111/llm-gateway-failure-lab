@@ -1,0 +1,110 @@
+"""A real wire format behind a Protocol. The adapter turns its provider's errors into ours."""
+
+import json
+import math
+from collections.abc import AsyncIterator
+
+import anthropic
+import httpx2
+
+from gateway.errors import (
+    AccountProblem,
+    BadRequest,
+    Broken,
+    CutOff,
+    GatewayError,
+    ModelGone,
+    Overloaded,
+    RateLimited,
+)
+from gateway.types import Call, Done, Piece
+
+NONSENSE = (AssertionError, KeyError, IndexError, TypeError, ValueError)  # what a garbled reply raises
+
+
+def user_text(call: Call) -> str:
+    facts = f"<facts>{json.dumps(call.facts)}</facts>\n" if call.facts else ""
+    return f"{facts}{call.message}"
+
+
+class ClaudeProvider:
+    def __init__(self, key: str, url: str):
+        # The SDK retries twice by default, where nobody sees it. One request here is one request.
+        self.client = anthropic.AsyncAnthropic(api_key=key, base_url=url, max_retries=0)
+
+    async def close(self) -> None:
+        await self.client.close()
+
+    async def stream(self, call: Call) -> AsyncIterator[Piece | Done]:
+        schema = anthropic.transform_schema(call.task.output)
+        has_started = False
+        try:
+            async with self.client.messages.stream(
+                model=call.target.model,
+                max_tokens=call.task.max_output,
+                system=[
+                    {
+                        "type": "text",
+                        "text": call.task.instructions(call.tenant),
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
+                messages=[{"role": "user", "content": user_text(call)}],
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+            ) as stream:
+                async for event in stream:
+                    has_started = True
+                    yield Piece(event.text if event.type == "text" else "")
+                message = await stream.get_final_message()
+        except anthropic.APIStatusError as error:
+            raise from_claude(error) from error
+        except (anthropic.APIConnectionError, httpx2.RequestError) as error:
+            raise (CutOff if has_started else Broken)(type(error).__name__) from error
+        except NONSENSE as error:
+            raise Broken("unreadable reply") from error
+        if message.stop_reason is None:  # the stream ended with no error and no ending
+            raise CutOff("no message_stop event")
+        use = message.usage
+        yield Done(
+            model=message.model,
+            stop=message.stop_reason,
+            # Writing to the provider's cache costs 1.25 times a normal input token.
+            tokens_in=use.input_tokens + math.ceil(1.25 * (use.cache_creation_input_tokens or 0)),
+            tokens_out=use.output_tokens,
+            tokens_cached=use.cache_read_input_tokens or 0,
+        )
+
+
+def from_claude(error: anthropic.APIStatusError) -> GatewayError:
+    if isinstance(
+        error, (anthropic.EnforcedSpendLimitReachedError, anthropic.ContractSpendLimitReachedError)
+    ):
+        return AccountProblem("spend cap reached")  # a 429 that no waiting will fix
+    details = error.body.get("error") if isinstance(error.body, dict) else None
+    kind, words = (
+        (details.get("type"), str(details.get("message"))) if isinstance(details, dict) else (None, "")
+    )
+    if words.startswith("You have reached your specified"):
+        return AccountProblem("our own spend limit")  # sent as a 400, with no code of its own
+    status = error.status_code
+    if status == 200:  # the error came inside a stream that had started well
+        status = {"overloaded_error": 529, "rate_limit_error": 429, "invalid_request_error": 400}.get(
+            kind or "", 500
+        )
+    return from_status(status)
+
+
+def from_status(status: int) -> GatewayError:
+    match status:
+        case 429:
+            return RateLimited("rate limited")
+        case 401 | 402 | 403:
+            return AccountProblem(f"status {status}")
+        case 404:
+            return ModelGone("no such model")
+        case 503 | 529:
+            return Overloaded("overloaded")
+        case _ if status >= 500 or status in (408, 409):
+            return Broken(f"status {status}")
+        case _:
+            return BadRequest(f"status {status}")
