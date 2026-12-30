@@ -109,3 +109,7 @@ class CheckFailed(GatewayError):
     def __init__(self, problems: list[str]):
         super().__init__(f"{len(problems)} checks failed")
         self.problems = problems  # may quote the answer, so they stay out of the log
+
+
+class Suspicious(GatewayError):
+    """The answer looks steered by the customer's text."""

@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 9  # how many of the ten steps are built
+LATEST_STEP = 10  # how many of the ten steps are built
 
 
 class TimeLimits(BaseModel):

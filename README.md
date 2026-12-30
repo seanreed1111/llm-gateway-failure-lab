@@ -2,13 +2,13 @@
 
 A small gateway that sits between an app and its AI language models, built one safeguard at a time, for developers and teams who want to see each failure happen and be handled.
 
-> **Status: in progress.** This is step 9 of the gateway's ten. The rest follow, one commit each.
+> **Status: in progress.** All ten steps of the gateway are here and tested against a stand-in on your own machine. No real model has been called yet. The [plan](#the-plan) shows what comes next.
 
 ## Why this exists
 
 Companies that build on language models depend on services that are slow, charge by the word, go down, and sometimes answer wrongly with full confidence. One bad afternoon can mean customers left waiting, a month's budget gone by lunch, or a promise the business never made.
 
-This project will show, with code that anyone can run for free, how one well-placed service contains those problems, and which ones it can't. The example is Parcel Desk, an invented service that drafts customer replies for three small online shops.
+This project shows, with code that anyone can run for free, how one well-placed service contains those problems, and which ones it can't. The example is Parcel Desk, an invented service that drafts customer replies for three small online shops.
 
 ## Tech stack at a glance
 
@@ -45,6 +45,8 @@ Each safeguard is one step, and each step has a drill: a small program that make
 | 7. Checks | The model offers $84.00 for a $19.00 cup | Delivered | Stopped |
 | 8. Cache | 20 customers ask the same question at once | 20 requests | 1 request |
 | 9. Routing | 8 easy questions and 2 refunds | $0.0089 | $0.0030, all 10 still answered |
+| 10. Guard | A customer's email plants a link to another site | The link goes out | Held for a person |
+| None | A customer lies about what broke | A normal refund draft | The same. Only a person can catch it |
 
 The waits are shortened for the lab. The answers are scripted, so the numbers show how the gateway behaves, and say nothing about how good a real model is.
 
@@ -73,7 +75,7 @@ uv sync
 ```bash
 uv run python -m drills                          # every drill, in under a minute
 uv run python -m drills.step_01_one_door         # one drill
-GATEWAY_LAB_STEP=9 uv run python -m drills.serve   # the gateway on port 8000, built up to one step
+GATEWAY_LAB_STEP=10 uv run python -m drills.serve   # the gateway on port 8000, built up to one step
 ```
 
 With `drills.serve` running, ask it something from a second terminal:
@@ -108,8 +110,8 @@ Each phase is one pull request. The same list, with details, is in beads: run `b
 | Phase | What it adds | State |
 | --- | --- | --- |
 | 0 | Repo setup and checks | Done |
-| 1 | The gateway, one commit for each of its ten steps | In progress |
-| 2 | Two copies behind a load balancer, with Postgres and Valkey | Planned |
+| 1 | The gateway, one commit for each of its ten steps | Done |
+| 2 | Two copies behind a load balancer, with Postgres and Valkey | Next |
 | 3 | A page with a button for each failure | Planned |
 | 4 | Streaming answers to the reader | Planned |
 | 5 | Traces, and a page with cost, waits and fallbacks per shop | Planned |
@@ -120,6 +122,7 @@ Each phase is one pull request. The same list, with details, is in beads: run `b
 
 - The ledger is SQLite, and the fair share, the breaker and the spare retries are kept in memory. That is right for one copy of the gateway. Two copies would each allow the full amount, which is what phase 2 is about.
 - The cache lives in memory and never shrinks.
+- The guard finds links that start with `http:`, `https:` or `//`. A site written as plain words, such as `shop.example/pay`, gets through to the person who reads the draft.
 
 ## License
 

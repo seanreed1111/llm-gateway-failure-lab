@@ -10,6 +10,7 @@ from gateway.layers.budget import Budget, FairShare, SqliteLedger
 from gateway.layers.cache import Cache
 from gateway.layers.checks import Check
 from gateway.layers.fallback import Breaker, Fallback
+from gateway.layers.guard import Guard
 from gateway.layers.record import Record
 from gateway.layers.retries import Retries
 from gateway.layers.routing import Route
@@ -36,6 +37,7 @@ def build_layers(settings: Settings, step: int) -> list[Layer]:
         (6, FairShare(settings.asks_at_once_per_tenant)),
         (9, Route(route)),
         (7, Check()),
+        (10, Guard()),
         (5, Fallback(BACKUP_FOR)),
         (4, Retries(settings.retry)),
         (6, Budget(SqliteLedger(settings.ledger_path), settings.daily_budget_usd)),

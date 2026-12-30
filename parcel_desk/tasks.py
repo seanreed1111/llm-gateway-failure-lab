@@ -63,6 +63,9 @@ class PolicyQuestion:
     def looks_hard(self, call: Call) -> bool:
         return False
 
+    def allowed_links(self, tenant: str) -> set[str]:
+        return {SHOPS[tenant].site}
+
 
 class RefundRequest:
     name = "refund_request"
@@ -98,6 +101,9 @@ class RefundRequest:
 
     def looks_hard(self, call: Call) -> bool:
         return call.facts["total_cents"] >= 20_000 or len(call.message) > 1_500
+
+    def allowed_links(self, tenant: str) -> set[str]:
+        return {SHOPS[tenant].site}
 
 
 TASKS: dict[str, Task] = {"policy_question": PolicyQuestion(), "refund_request": RefundRequest()}

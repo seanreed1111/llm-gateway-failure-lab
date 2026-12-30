@@ -15,6 +15,7 @@ from gateway.errors import (
     Declined,
     GatewayError,
     LedgerDown,
+    Suspicious,
     TooBusy,
 )
 from gateway.providers import ClaudeProvider, MistralProvider
@@ -74,7 +75,7 @@ def create_app(settings: Settings, tasks: Mapping[str, Task]) -> FastAPI:
             raise HTTPException(422, f"facts: {error.error_count()} problems") from None
         try:
             answer = await gateway.ask(tenant, body.task, body.message, facts)
-        except (CheckFailed, Declined) as error:
+        except (CheckFailed, Suspicious, Declined) as error:
             return AskReply(status="needs_person", reason=type(error).__name__)
         except BudgetSpent:
             response.status_code = 429
