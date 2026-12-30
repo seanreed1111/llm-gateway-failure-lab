@@ -43,6 +43,8 @@ class Standin:
     room_for: int = 10_000  # requests at once, across all tenants
     seen: list[tuple[str, str]] = field(default_factory=list)
     busy: int = 0
+    most_at_once: int = 0
+    charged: list[tuple[str, int, int]] = field(default_factory=list)  # model, tokens in, tokens out
 
     def next_weather(self, provider: str) -> Weather:
         waiting = self.queue.get(provider)
@@ -95,11 +97,14 @@ def make_app(state: Standin) -> FastAPI:
         text = said if isinstance(said, str) else json.dumps(said)
         model = weather.answers_as or body["model"]
 
+        tokens_in, tokens_out = len(system + user) // 4, len(text) // 4
+
         async def events() -> AsyncIterator[str]:
             state.busy += 1
+            state.most_at_once = max(state.most_at_once, state.busy)
             try:
                 await asyncio.sleep(weather.silent_for + weather.works_for)
-                start, piece, end = frame(model, len(system + user) // 4, len(text) // 4, weather.stop)
+                start, piece, end = frame(model, tokens_in, tokens_out, weather.stop)
                 yield start
                 chunks = [text[i : i + 24] for i in range(0, len(text), 24)]
                 for number, chunk in enumerate(chunks):
@@ -110,9 +115,10 @@ def make_app(state: Standin) -> FastAPI:
                         if weather.ends_early:
                             return
                     yield piece(chunk)
-                yield end
             finally:
                 state.busy -= 1
+            state.charged.append((body["model"], tokens_in, tokens_out))  # only whole answers are charged
+            yield end
 
         return StreamingResponse(events(), media_type="text/event-stream")
 
@@ -120,6 +126,26 @@ def make_app(state: Standin) -> FastAPI:
     async def change_weather(provider: str, request: Request) -> dict:
         state.now[provider] = Weather(**await request.json())
         return {"provider": provider, "weather": str(state.now[provider])}
+
+    @app.get("/seen")
+    async def seen() -> dict:
+        """What the provider's side of the story is, for a drill that runs in another process."""
+        return {
+            "requests": state.seen,
+            "busy": state.busy,
+            "most_at_once": state.most_at_once,
+            "charged": state.charged,
+        }
+
+    @app.post("/forget")
+    async def forget() -> dict:
+        """Clear skies and empty lists, between two parts of a drill."""
+        state.now.clear()
+        state.queue.clear()
+        state.seen.clear()
+        state.charged.clear()
+        state.most_at_once = state.busy
+        return {}
 
     @app.post("/v1/messages")
     async def claude(request: Request):
@@ -135,6 +161,11 @@ def make_app(state: Standin) -> FastAPI:
         return await answer("mistral", body, system, user, mistral_frames)
 
     return app
+
+
+def fresh_app() -> FastAPI:
+    """For a container: uvicorn --factory standin.server:fresh_app"""
+    return make_app(Standin())
 
 
 def sse(name: str, **data) -> str:

@@ -64,6 +64,11 @@ def create_app(settings: Settings, tasks: Mapping[str, Task]) -> FastAPI:
                 return tenant
         raise HTTPException(401, "unknown key")
 
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        """For a load balancer. It doesn't look at Postgres: without it, cached answers can still go out."""
+        return {"status": "alive"}
+
     @app.post("/v1/ask")
     async def ask(body: AskBody, response: Response, authorization: str = Header("")) -> AskReply:
         tenant = tenant_for(authorization)

@@ -1,0 +1,19 @@
+# What drills/two_copies.py and its tests change: a free port on this machine for every service, and shorter waits.
+services:
+  gateway-a:
+    environment: &short-waits
+      GATEWAY_TIME_LIMITS__TOTAL: 12
+      GATEWAY_TIME_LIMITS__FIRST_SIGN: 12
+      GATEWAY_HOLD_SECONDS: 30
+    ports: ["127.0.0.1::8000"]
+  gateway-b:
+    environment: *short-waits
+    ports: ["127.0.0.1::8000"]
+  balancer:
+    ports: !override ["127.0.0.1::8080"]
+  postgres:
+    ports: ["127.0.0.1::5432"]
+  valkey:
+    ports: ["127.0.0.1::6379"]
+  standin:
+    ports: ["127.0.0.1::9000"]
