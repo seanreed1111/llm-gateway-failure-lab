@@ -1,0 +1,50 @@
+# Checks each of the gateway's ten steps at its own commit, so that a reader can check out any of them and run it.
+# On a pull request and on main, every step's commit is found by its message, "step-NN: ...". On a tag such as
+# step-04, only that step runs, and the tag has to point at that step's commit.
+name: steps
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["step-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  step:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        step: ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the step's commit is somewhere in the history
+          persist-credentials: false
+      - name: Install uv 0.11.32
+        run: pipx install uv==0.11.32
+      - name: The step's tests and its drill, at the step's own commit
+        env:
+          STEP: ${{ matrix.step }}
+        run: scripts/check_step.sh "$STEP"
+
+  tagged-step:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install uv 0.11.32
+        run: pipx install uv==0.11.32
+      - name: The tag points at its own step
+        run: |
+          step="${GITHUB_REF_NAME#step-}"
+          test "$(git rev-parse HEAD)" = "$(git log -1 --format=%H --grep="^step-${step}: ")"
+      - name: The step's tests and its drill
+        run: scripts/check_step.sh "${GITHUB_REF_NAME#step-}"
