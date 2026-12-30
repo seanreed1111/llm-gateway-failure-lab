@@ -1,0 +1,89 @@
+# Two copies of the gateway behind a load balancer. They share budgets and places in line through Postgres, and cached
+# answers through Valkey. The models are played by the stand-in, so nothing here costs money.
+#
+#   docker compose up --build --wait        then ask on http://127.0.0.1:8080
+#   docker compose down --volumes           stops it and forgets what was spent
+
+x-lab: &lab
+  image: llm-gateway-failure-lab
+  build: .
+
+x-gateway: &gateway
+  <<: *lab
+  environment: &gateway-environment
+    GATEWAY_CLAUDE_KEY: claude-FAKEFAKEFAKE
+    GATEWAY_CLAUDE_URL: http://standin:9000
+    GATEWAY_MISTRAL_KEY: mistral-FAKEFAKEFAKE
+    GATEWAY_MISTRAL_URL: http://standin:9000
+    GATEWAY_TENANT_KEYS: >-
+      {"fern-and-kettle": "fern-and-kettle-FAKEFAKEFAKE",
+      "northside-bikes": "northside-bikes-FAKEFAKEFAKE",
+      "paperlark": "paperlark-FAKEFAKEFAKE"}
+    GATEWAY_DAILY_BUDGET_USD: '{"fern-and-kettle": 5, "northside-bikes": 0.10, "paperlark": 0.06}'
+    GATEWAY_POSTGRES_URL: postgresql://gateway:gateway-FAKEFAKEFAKE@postgres:5432/gateway
+    GATEWAY_VALKEY_URL: valkey://valkey:6379/0
+    GATEWAY_HOLD_SECONDS: 90 # an ask takes 60 at most, so only a copy that died still holds money after this
+    GATEWAY_LEDGER_PATH: /tmp/ledger.sqlite3 # only used without GATEWAY_POSTGRES_URL
+  depends_on:
+    postgres: { condition: service_healthy }
+    valkey: { condition: service_healthy }
+    standin: { condition: service_healthy }
+  healthcheck:
+    test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+  stop_grace_period: 70s # long enough for the asks it has already taken
+
+services:
+  gateway-a: *gateway
+  gateway-b: *gateway
+
+  balancer:
+    image: haproxy:3.4.11-alpine@sha256:3b41d541392187c5cacf411a92e79e91201c250c1b89a501459a13ea0c042f25
+    volumes: [./balancer/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      gateway-a: { condition: service_healthy }
+      gateway-b: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway-FAKEFAKEFAKE
+      POSTGRES_DB: gateway
+    volumes: [ledger:/var/lib/postgresql]
+    healthcheck:
+      # Over TCP: the image first starts a private server on a socket, to set itself up.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, gateway, -d, gateway]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+    # Nothing is saved to disk. When it's full, the answers that nobody asked for lately go first.
+    command: [valkey-server, --save, "", --appendonly, "no", --maxmemory, 64mb, --maxmemory-policy, allkeys-lru]
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  standin:
+    <<: *lab
+    command: [uvicorn, --factory, "standin.server:fresh_app", --host, 0.0.0.0, --port, "9000", --log-level, warning]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:9000/seen', timeout=2)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  ledger:

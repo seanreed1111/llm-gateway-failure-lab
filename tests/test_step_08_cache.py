@@ -1,15 +1,28 @@
 """One question is paid for once, and one shop never hears another shop's answer."""
 
 import asyncio
+import json
 from collections import deque
+from dataclasses import replace
+
+import pytest
 
 from drills.lab import BIKES, FERN, POLICY, REFUND, RETURNS, Lab, attempt
-from gateway.layers.budget import FairShare
-from gateway.layers.cache import Cache, cache_key
+from gateway.layers.cache import Cache, MemoryAnswers, cache_key
 from gateway.settings import BACKUP_FOR, LATEST_STEP, STRONG, TimeLimits
 from gateway.types import Answer, Call, Trace
-from parcel_desk.tasks import PolicyQuestion
+from parcel_desk.tasks import PolicyQuestion, PolicyReply
 from standin.server import Weather
+
+# As a version of the app with another reply format could have left it.
+OLD_SHAPE = json.dumps(
+    {
+        "text": '{"answer": "30 days"}',
+        "model": STRONG.model,
+        "target": {"provider": STRONG.provider, "model": STRONG.model},
+        "is_checked": True,
+    }
+)
 
 
 async def test_tenants_never_share_a_cached_answer(lab: Lab):
@@ -55,13 +68,12 @@ async def test_a_follower_does_not_inherit_the_first_askers_clock(lab: Lab):
 async def test_a_follower_does_not_inherit_the_first_askers_place_in_line(lab: Lab):
     limits = TimeLimits(first_sign=5, gap=5, total=1)
     gateway = lab.gateway(8, asks_at_once_per_tenant=1, time_limits=limits)
-    places = next(layer for layer in gateway.layers if isinstance(layer, FairShare)).places[FERN]
-    await places.acquire()  # someone else has the shop's only place
+    place = await gateway.stores.places.take(FERN, 1)  # someone else has the shop's only place
     first = asyncio.create_task(attempt(gateway, *POLICY))
     await asyncio.sleep(0.5)
     second = asyncio.create_task(attempt(gateway, *POLICY))
     assert (await first)[0] == "TooBusy"
-    places.release()
+    await gateway.stores.places.give_back(FERN, place)
     assert isinstance((await second)[0], Answer)
 
 
@@ -96,3 +108,50 @@ async def test_a_backups_answer_is_not_kept(lab: Lab):
     lab.state.now.clear()
     again = await gateway.ask(*POLICY)
     assert again.model not in backups and not again.from_cache
+
+
+async def test_an_answer_comes_out_of_the_cache_as_it_went_in(lab: Lab):
+    gateway = lab.gateway(LATEST_STEP)
+    first, again = await gateway.ask(*POLICY), await gateway.ask(*POLICY)
+    assert again == replace(first, from_cache=True) and isinstance(again.output, PolicyReply)
+
+
+class OneNote:
+    """A store that has the same text for every question."""
+
+    def __init__(self, text: str):
+        self.text = text
+
+    async def get(self, key: str) -> str | None:
+        return self.text
+
+    async def put(self, key: str, answer: str, keep_seconds: float) -> None:
+        self.text = answer
+
+
+@pytest.mark.parametrize("text", ["not JSON", "{}", OLD_SHAPE])
+async def test_a_kept_answer_that_makes_no_sense_is_asked_again(lab: Lab, text: str):
+    gateway = lab.gateway(LATEST_STEP)
+    cache = next(layer for layer in gateway.layers if isinstance(layer, Cache))
+    cache.store = OneNote(text)
+    assert not (await gateway.ask(*POLICY)).from_cache
+    assert (await gateway.ask(*POLICY)).from_cache
+
+
+async def test_a_late_customer_never_finds_the_question_neither_kept_nor_running(lab: Lab):
+    """The first look at a slow store and the first answer can cross. That must not cost a second request."""
+
+    class SlowStore(MemoryAnswers):
+        async def get(self, key: str) -> str | None:
+            found = await super().get(key)
+            await asyncio.sleep(0.1)  # and only now is the reply on its way back
+            return found
+
+    gateway = lab.gateway(8)
+    next(layer for layer in gateway.layers if isinstance(layer, Cache)).store = SlowStore()
+    asks = []
+    for _ in range(20):
+        asks.append(asyncio.create_task(gateway.ask(*POLICY)))
+        await asyncio.sleep(0.01)
+    await asyncio.gather(*asks)
+    assert lab.state.calls("claude") == 1

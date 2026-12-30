@@ -1,0 +1,10 @@
+# The mistake that the shared stores fix: two copies, and each one keeps its own budget, places in line and cache.
+#   docker compose -f compose.yaml -f compose.separate-stores.yaml up --build --wait
+x-alone: &alone
+  environment:
+    GATEWAY_POSTGRES_URL: "" # empty counts as not set
+    GATEWAY_VALKEY_URL: ""
+
+services:
+  gateway-a: *alone
+  gateway-b: *alone

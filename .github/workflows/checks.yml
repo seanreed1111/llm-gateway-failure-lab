@@ -1,4 +1,4 @@
-# Runs Ruff, Pyright, pytest, the drills, gitleaks, zizmor and code-health on every pull request and every push to main.
+# Runs Ruff, Pyright, pytest, the drills, two copies in containers, gitleaks, zizmor and code-health on every pull request and every push to main.
 # Actions are pinned to full commit SHAs, with the release in a comment. Update pins on purpose, not by tag.
 name: checks
 
@@ -57,6 +57,25 @@ jobs:
         run: uv sync --locked
       - name: every drill
         run: uv run --locked python -m drills
+
+  # Two gateways, a load balancer, Postgres and Valkey, all in containers on the runner. Some of them get killed.
+  two-copies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv 0.11.32
+        run: pipx install uv==0.11.32
+      - name: Install the locked packages
+        run: uv sync --locked
+      - name: Which Docker Compose this is
+        run: docker compose version
+      - name: The drill, first with separate stores and then with shared ones
+        run: uv run --locked python -m drills.two_copies
+      - name: The tests that need containers
+        run: uv run --locked pytest -q -m two_copies
 
   # secret-scan: gitleaks scans every commit in the history with .gitleaks.toml: gitleaks' default rules plus the
   # template's extra ones, with values containing FAKEFAKEFAKE allowed as test fakes. Inline

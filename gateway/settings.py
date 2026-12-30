@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field, SecretStr
+from typing import Self
+
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
@@ -37,13 +39,22 @@ class Settings(BaseSettings):
     tenant_keys: dict[str, SecretStr] = Field(default_factory=dict)
     daily_budget_usd: dict[str, float] = Field(default_factory=dict)
     asks_at_once_per_tenant: int = 4
-    ledger_path: str = "ledger.sqlite3"
+    ledger_path: str = "ledger.sqlite3"  # used when there is no postgres_url
+    postgres_url: SecretStr | None = None  # several copies share their budgets and places in line here
+    valkey_url: SecretStr | None = None  # and their cached answers here
+    hold_seconds: float = 600.0  # after a crash, money and places come back once this has passed
     logs_content: bool = False
     cache_seconds: float = 3600.0
     time_limits: TimeLimits = TimeLimits()
     retry: RetryRules = RetryRules()
     breaker: BreakerRules = BreakerRules()
     lab_step: int = Field(default=LATEST_STEP, ge=1, le=LATEST_STEP)
+
+    @model_validator(mode="after")
+    def _a_hold_outlives_its_ask(self) -> Self:
+        if self.postgres_url and self.hold_seconds < self.time_limits.total + 5:
+            raise ValueError("hold_seconds must be at least 5 more than time_limits.total")
+        return self
 
 
 STRONG = Target("claude", "claude-opus-5-6")

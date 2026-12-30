@@ -1,4 +1,7 @@
-"""Step 6: a daily budget per tenant that holds when many requests arrive at once."""
+"""Step 6: a daily budget per tenant that holds when many requests arrive at once.
+
+What is stored here is right for one copy of the gateway. gateway/shared/ is for several copies.
+"""
 
 import asyncio
 import sqlite3
@@ -11,16 +14,33 @@ from typing import Protocol
 from gateway.attempt import most_it_could_cost
 from gateway.errors import BudgetSpent, LedgerDown, TooBusy
 from gateway.types import Answer, Call, Next
+from gateway.until_heard import UntilHeard
 
 
 class Ledger(Protocol):
-    def reserve(self, tenant: str, amount: int, limit: int) -> int | None: ...
-    def settle(self, hold: int, cost: int) -> None: ...
-    def spent_today(self, tenant: str) -> int: ...
+    async def reserve(self, tenant: str, amount: int, limit: int) -> int | None:
+        """Hold some money and return the hold's number, or None when it doesn't fit."""
+        ...
+
+    async def settle(self, hold: int, cost: int) -> None:
+        """Swap the hold for the real cost, on the day the money was held. A second time changes nothing."""
+        ...
+
+    async def spent_today(self, tenant: str) -> int: ...
+
+
+class Places(Protocol):
+    async def take(self, tenant: str, seconds: float) -> int:
+        """Wait for one of the tenant's places and return its number, or raise TimeoutError."""
+        ...
+
+    async def give_back(self, tenant: str, place: int) -> None:
+        """Never fails, because by now there may be an answer to deliver."""
+        ...
 
 
 class SqliteLedger:
-    """Good for one gateway process. Several copies need one shared database, such as Postgres."""
+    """For one copy of the gateway. PostgresLedger is for several."""
 
     def __init__(self, path: str, hold_seconds: float = 600, clock: Callable[[], float] = time.time):
         self.hold_seconds = hold_seconds  # longer than any ask, so only a crash leaves a hold to expire
@@ -35,8 +55,7 @@ class SqliteLedger:
     def _day(self) -> str:
         return datetime.fromtimestamp(self.clock(), UTC).date().isoformat()
 
-    def reserve(self, tenant: str, amount: int, limit: int) -> int | None:
-        """Hold some money and return the hold's number, or None when it doesn't fit."""
+    async def reserve(self, tenant: str, amount: int, limit: int) -> int | None:
         # One statement checks and takes the money, so two requests can't both see the last dollar.
         added = self.db.execute(
             """
@@ -59,14 +78,13 @@ class SqliteLedger:
         )
         return added.lastrowid if added.rowcount == 1 else None
 
-    def settle(self, hold: int, cost: int) -> None:
-        """Swap the hold for the real cost, on the day the money was held."""
+    async def settle(self, hold: int, cost: int) -> None:
         with self.db:  # both or neither: a failure in between rolls back
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("INSERT INTO spent SELECT tenant, day, ? FROM hold WHERE id = ?", (cost, hold))
             self.db.execute("DELETE FROM hold WHERE id = ?", (hold,))
 
-    def spent_today(self, tenant: str) -> int:
+    async def spent_today(self, tenant: str) -> int:
         row = self.db.execute(
             "SELECT COALESCE(SUM(cost), 0) FROM spent WHERE tenant = ? AND day = ?", (tenant, self._day())
         )
@@ -76,8 +94,10 @@ class SqliteLedger:
 class Budget:
     """Sits inside the retries, so every attempt has to find its own money."""
 
-    def __init__(self, ledger: Ledger, daily_usd: Mapping[str, float]):
+    def __init__(self, ledger: Ledger, daily_usd: Mapping[str, float], try_again_after: float = 1.0):
         self.ledger = ledger
+        # What each hold really cost, when the ledger couldn't be told.
+        self.unsettled = UntilHeard[tuple[int, int]](lambda news: ledger.settle(*news), try_again_after)
         self.limits = {tenant: int(usd * 1_000_000) for tenant, usd in daily_usd.items()}
 
     async def __call__(self, call: Call, next: Next) -> Answer:
@@ -90,21 +110,31 @@ class Budget:
             cost = call.trace.cost - before
             if cost > amount:
                 call.trace.notes.append("an attempt cost more than was held for it")
-            try:
-                self.ledger.settle(hold, cost)
-            except Exception:  # noqa: BLE001  keep the answer: the money stays held for now, which is the safe side
-                call.trace.notes.append("the ledger failed to settle")
+            await self._settle(call, hold, cost)
+
+    async def _settle(self, call: Call, hold: int, cost: int) -> None:
+        try:
+            await self.ledger.settle(hold, cost)
+        except BaseException as error:
+            # The money stays held for now, but a hold runs out. So keep telling the ledger until it hears us.
+            self.unsettled.add((hold, cost))
+            if not isinstance(error, Exception):
+                raise
+            call.trace.notes.append("the ledger failed to settle")  # and keep the answer
+
+    async def close(self) -> None:
+        await self.unsettled.close()
 
     async def _hold(self, call: Call, amount: int) -> int:
         limit = self.limits.get(call.tenant, 0)
         while True:
             try:
-                hold = self.ledger.reserve(call.tenant, amount, limit)
-                spent = self.ledger.spent_today(call.tenant)
+                hold = await self.ledger.reserve(call.tenant, amount, limit)
+                if hold is not None:
+                    return hold
+                spent = await self.ledger.spent_today(call.tenant)
             except Exception as error:
                 raise LedgerDown("the budget can't be read") from error
-            if hold is not None:
-                return hold
             if spent + amount > limit:
                 raise BudgetSpent(f"{call.tenant} has no room left today")
             if call.seconds_left() <= 0:
@@ -112,20 +142,33 @@ class Budget:
             await asyncio.sleep(0.02)  # the money is only held, so some of it will come back
 
 
+class MemoryPlaces:
+    """For one copy of the gateway: a waiting line in memory, first come, first served."""
+
+    def __init__(self, at_once: int):
+        self.lines: dict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(at_once))
+
+    async def take(self, tenant: str, seconds: float) -> int:
+        async with asyncio.timeout(seconds):
+            await self.lines[tenant].acquire()
+        return 0  # places in memory have no numbers
+
+    async def give_back(self, tenant: str, place: int) -> None:
+        self.lines[tenant].release()
+
+
 class FairShare:
     """A few asks at once per tenant. The rest of that tenant's asks wait their turn."""
 
-    def __init__(self, at_once: int):
-        self.places: dict[str, asyncio.Semaphore] = defaultdict(lambda: asyncio.Semaphore(at_once))
+    def __init__(self, places: Places):
+        self.places = places
 
     async def __call__(self, call: Call, next: Next) -> Answer:
-        places = self.places[call.tenant]
         try:
-            async with asyncio.timeout(call.seconds_left()):
-                await places.acquire()
+            place = await self.places.take(call.tenant, call.seconds_left())
         except TimeoutError:
             raise TooBusy(f"{call.tenant} has too many asks waiting") from None
         try:
             return await next(call)
         finally:
-            places.release()
+            await self.places.give_back(call.tenant, place)
