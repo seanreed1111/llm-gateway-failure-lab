@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from gateway.types import Target
 
-LATEST_STEP = 8  # how many of the ten steps are built
+LATEST_STEP = 9  # how many of the ten steps are built
 
 
 class TimeLimits(BaseModel):
@@ -47,15 +47,20 @@ class Settings(BaseSettings):
 
 
 STRONG = Target("claude", "claude-opus-5-6")
+CHEAP = Target("claude", "claude-haiku-5-5")
 BACKUP_FOR = {
     STRONG: Target("mistral", "mistral-large-4-0"),
+    CHEAP: Target("mistral", "mistral-small-2603"),
 }
 
 # Dollars per million tokens: input, output, input read from the provider's cache.
+# Haiku 5.5 costs more for prompts over 100,000 tokens, which this lab never sends.
 # A dollar per million tokens is one micro-dollar per token.
 PRICES = {
     "claude-opus-5-6": (4.00, 20.00, 0.20),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
     "mistral-large-4-0": (0.70, 2.10, 0.70),
+    "mistral-small-2603": (0.15, 0.60, 0.15),
 }
 
 # Providers that charge for the whole answer even when we hang up half way.

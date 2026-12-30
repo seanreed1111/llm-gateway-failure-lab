@@ -60,6 +60,9 @@ class PolicyQuestion:
         invented = set(re.findall(r"\d+", output.reply)) - set(re.findall(r"\d+", rule))
         return [f"the reply says {n}, the rule doesn't" for n in sorted(invented)]
 
+    def looks_hard(self, call: Call) -> bool:
+        return False
+
 
 class RefundRequest:
     name = "refund_request"
@@ -92,6 +95,9 @@ class RefundRequest:
         if said - {output.refund_cents}:
             found.append("the reply promises a different amount")
         return found
+
+    def looks_hard(self, call: Call) -> bool:
+        return call.facts["total_cents"] >= 20_000 or len(call.message) > 1_500
 
 
 TASKS: dict[str, Task] = {"policy_question": PolicyQuestion(), "refund_request": RefundRequest()}

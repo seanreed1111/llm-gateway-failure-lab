@@ -13,6 +13,8 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+GETS_REFUNDS_RIGHT = {"claude-opus-5-6", "mistral-large-4-0"}  # the other models get them wrong
+
 
 @dataclass(frozen=True)
 class Weather:
@@ -56,6 +58,14 @@ def scripted_answer(model: str, system: str, user: str) -> dict:
         text = re.search(rf"- {rule}: (.+)", system)
         return {"rule": rule, "reply": f"Thanks for asking. {text[1] if text else ''}"}
     facts = json.loads(re.search(r"<facts>(.+?)</facts>", user)[1])  # type: ignore[index]
+    if model not in GETS_REFUNDS_RIGHT:  # a confident mistake: the whole order for one cup
+        return {
+            "order_id": facts["order_id"],
+            "rule": "damaged",
+            "item": "blue cup",
+            "refund_cents": facts["total_cents"],
+            "reply": "I'm sorry! We'll refund your order, $84.00.",
+        }
     return {
         "order_id": facts["order_id"],
         "rule": "damaged",

@@ -12,8 +12,9 @@ from gateway.layers.checks import Check
 from gateway.layers.fallback import Breaker, Fallback
 from gateway.layers.record import Record
 from gateway.layers.retries import Retries
+from gateway.layers.routing import Route
 from gateway.layers.time_limits import Deadline
-from gateway.settings import BACKUP_FOR, STRONG, Settings
+from gateway.settings import BACKUP_FOR, CHEAP, STRONG, Settings
 from gateway.types import Answer, Call, Layer, Next, Provider, Task, Trace
 
 
@@ -27,11 +28,13 @@ def chain(layers: Sequence[Layer], innermost: Next) -> Next:
 
 def build_layers(settings: Settings, step: int) -> list[Layer]:
     """(step that adds it, layer), listed from the outside in."""
+    route = [CHEAP, STRONG] if step >= 9 else [STRONG]
     everything: list[tuple[int, Layer]] = [
         (2, Record(logs_content=settings.logs_content)),
         (3, Deadline(settings.time_limits.total)),
-        (8, Cache(settings.cache_seconds, [STRONG])),
+        (8, Cache(settings.cache_seconds, route)),
         (6, FairShare(settings.asks_at_once_per_tenant)),
+        (9, Route(route)),
         (7, Check()),
         (5, Fallback(BACKUP_FOR)),
         (4, Retries(settings.retry)),
